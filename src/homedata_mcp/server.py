@@ -37,7 +37,15 @@ from homedata_mcp import __version__
 from homedata_mcp.config import get_settings
 from homedata_mcp.reader import HomeReader
 from homedata_mcp.relays import NostrRelays
-from homedata_mcp.spec import HISTORY_SECONDS, Snapshot, device_summary, in_room
+from homedata_mcp.spec import (
+    HISTORY_SECONDS,
+    Snapshot,
+    device_summary,
+    epoch,
+    in_room,
+    series,
+    typical_gap,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +68,14 @@ mcp = FastMCP(
         "into the house and never controls a device.\n\n"
         "## Tools\n"
         "homedata_reader_identity (free) names this reader's npub, which the "
-        "app must allowlist. The metered tools take the home's agent_npub: "
+        "app must allowlist. homedata_agent_status (free) says whether a "
+        "home's agent is publishing: when, how often and on which relays, "
+        "with no readings. The metered tools take the home's agent_npub: "
         "homedata_latest_snapshot returns the newest snapshot; "
         "homedata_list_devices lists devices, optionally in one room; "
         "homedata_live_snapshot asks the app to publish now and returns that "
-        "snapshot. Each serves only the npubs the app lists as the home's "
+        "snapshot; homedata_snapshot_history returns each device's numeric "
+        "readings across the window, for charts. Each serves only the npubs the app lists as the home's "
         "owners. History is what the relays "
         "still hold: up to 5 days. A call that finds nothing costs nothing.\n\n"
         f"The event format: {SPEC_URL}\n\n"
@@ -80,6 +91,8 @@ READER_IDENTITY_UUID = "9ee0d40e-01c0-439f-8119-b3813e7f8825"
 LATEST_SNAPSHOT_UUID = "9ecefc16-9bb8-419f-8685-b8007128b5e2"
 LIST_DEVICES_UUID = "d5023c2e-a8ce-4e45-8409-8a5a532c5ed7"
 LIVE_SNAPSHOT_UUID = "e6742270-5829-4920-be7f-388ff0e7057c"
+AGENT_STATUS_UUID = "95b5de9a-abce-4704-beba-cfd888eccd8d"
+SNAPSHOT_HISTORY_UUID = "270333ea-9b4a-450e-b5f2-2bf90c9bb5d0"
 
 _DOMAIN_TOOLS = [
     ToolIdentity(
@@ -113,6 +126,22 @@ _DOMAIN_TOOLS = [
         title="Live snapshot",
         behavior=CREATES_REMOTE,
         intent="Ask the HomeData app to publish now and return that snapshot",
+    ),
+    ToolIdentity(
+        tool_id=AGENT_STATUS_UUID,
+        capability="agent_status",
+        category="free",
+        title="Agent status",
+        behavior=READS_REMOTE,
+        intent="Say whether a home's HomeData agent is publishing: when, how often and where, with no readings",
+    ),
+    ToolIdentity(
+        tool_id=SNAPSHOT_HISTORY_UUID,
+        capability="snapshot_history",
+        category="read",
+        title="Snapshot history",
+        behavior=READS_REMOTE,
+        intent="Return each device's numeric readings across the snapshots the relays still hold",
     ),
 ]
 
@@ -164,6 +193,8 @@ MAX_WAIT_SECONDS = 60
 #: Newest wraps read to learn a home's current owners before waking it.
 OWNER_CHECK_WRAPS = 10
 NOT_RUNNING = "is the HomeData app running and is this reader on its allowlist?"
+#: Most points a history series carries: one every 25 minutes over 5 days.
+HISTORY_POINTS = 288
 
 
 def reader(agent_npub: str) -> HomeReader:
@@ -188,10 +219,17 @@ def _for_owner(snaps: list[Snapshot], npub: str) -> Snapshot:
     return snaps[0]
 
 
-async def _latest(agent_npub: str, within_hours: float, npub: str) -> Snapshot:
+async def _owned(agent_npub: str, within_hours: float, npub: str) -> list[Snapshot]:
+    """The home's snapshots in the window, newest first, for one of its owners."""
     if not 0 < within_hours <= MAX_WITHIN_HOURS:
         raise ValueError(f"within_hours must be more than 0 and at most {MAX_WITHIN_HOURS:g}")
-    return _for_owner(await reader(agent_npub).recent(within_hours * 3600), npub)
+    snaps = await reader(agent_npub).recent(within_hours * 3600)
+    _for_owner(snaps, npub)
+    return snaps
+
+
+async def _latest(agent_npub: str, within_hours: float, npub: str) -> Snapshot:
+    return (await _owned(agent_npub, within_hours, npub))[0]
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +255,38 @@ async def reader_identity(agent_npub: str = "") -> dict[str, Any]:
         except ValueError as exc:  # NoRelays, or an npub that does not decode
             out["agent_relays"] = []
             out["note"] = str(exc)
+    return out
+
+
+@tool
+async def agent_status(agent_npub: str) -> dict[str, Any]:
+    """Whether a home's HomeData agent is publishing: when, how often, and where.
+
+    Free, and safe to show anyone. The snapshots addressed to this reader
+    are opened only to check they are the agent's and to time them; no
+    reading, device, room, home name or owner leaves this tool.
+
+    Returns the agent's relays (its NIP-65 list), how many snapshots the
+    relays still hold (up to 5 days, as many as each relay returns), the
+    time of each as epoch seconds newest first, the newest and oldest as
+    ISO-8601, the typical gap between them in seconds, and which relays
+    returned the newest. ``relays`` is empty, with a ``note``, when the
+    agent has published no relay list.
+
+    Args:
+        agent_npub: The npub the HomeData app shows for its install.
+    """
+    try:
+        found = await reader(agent_npub).presence(HISTORY_SECONDS)
+    except ValueError as exc:  # NoRelays, or an npub that does not decode
+        return {"relays": [], "snapshots": 0, "times": [], "note": str(exc)}
+    snaps = found.snapshots
+    times = [epoch(s.taken_at) for s in snaps]
+    out: dict[str, Any] = {"relays": found.relays, "snapshots": len(snaps), "times": times,
+                           "typical_gap_seconds": typical_gap(times)}
+    if snaps:
+        out |= {"newest_at": snaps[0].taken_at, "oldest_at": snaps[-1].taken_at,
+                "newest_on": [r for r in found.relays if r in found.held_by[snaps[0].snapshot_id]]}
     return out
 
 
@@ -257,6 +327,26 @@ async def list_devices(agent_npub: str, room: str = "", within_hours: float = 1,
     snap = await _latest(agent_npub, within_hours, npub)
     return {"snapshot_id": snap.snapshot_id, "taken_at": snap.taken_at, "home": snap.home,
             "devices": [device_summary(d) for d in in_room(snap.devices, room)]}
+
+
+@tool
+@runtime.paid_tool(SNAPSHOT_HISTORY_UUID)
+async def snapshot_history(agent_npub: str, within_hours: float = MAX_WITHIN_HOURS,
+                           npub: PatronNpub = "") -> dict[str, Any]:
+    """Each device's numeric readings across the snapshots the relays still
+    hold, for charting. Owners only; nothing found costs nothing.
+
+    A series is one reading of one device, its points ``[epoch, value]``
+    oldest first, at most 288 of them spread evenly. True/false readings
+    are 1/0; text readings are left out.
+
+    Args:
+        agent_npub: The npub the HomeData app shows for its install.
+        within_hours: How far back to look, up to 120 (5 days).
+    """
+    snaps = await _owned(agent_npub, within_hours, npub)
+    return {"home": snaps[0].home, "snapshots": len(snaps), "oldest_at": snaps[-1].taken_at,
+            "newest_at": snaps[0].taken_at, "devices": series(snaps, HISTORY_POINTS)}
 
 
 @tool

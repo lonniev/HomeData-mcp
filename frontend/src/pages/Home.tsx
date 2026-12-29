@@ -1,0 +1,93 @@
+/**
+ * Home: the rooms and devices of the newest snapshot, laid out like Apple's
+ * Home app. Owners only. Nothing is read until the owner picks a priced read.
+ */
+
+import { useState } from "react";
+import { RefreshCw, Zap } from "lucide-react";
+import { useTimezone } from "@tollbooth-dpyc/web/react";
+import DeviceTile from "../components/DeviceTile.tsx";
+import PaidAction from "../components/PaidAction.tsx";
+import { useAgent } from "../lib/agent.ts";
+import { byRoom, saveTempUnit, storedTempUnit, type TempUnit } from "../lib/home.ts";
+import { latestSnapshot, liveSnapshot, type Snapshot } from "../lib/mcp.ts";
+import { when } from "../lib/time.ts";
+import { useT } from "../i18n/index.ts";
+
+/** The last snapshot read this visit, so leaving the page and coming back costs nothing. */
+let kept: { agent: string; snap: Snapshot } | null = null;
+
+export default function Home() {
+  const t = useT();
+  const [, zone] = useTimezone();
+  const [agent] = useAgent();
+  const [snap, setSnap] = useState<Snapshot | null>(kept?.agent === agent ? kept.snap : null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [temp, setTemp] = useState<TempUnit>(() => storedTempUnit(navigator.language));
+
+  const read = (how: typeof latestSnapshot) => async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await how(agent);
+      kept = { agent, snap: next };
+      setSnap(next);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pickUnit = (u: TempUnit) => {
+    saveTempUnit(u);
+    setTemp(u);
+  };
+
+  return (
+    <div className="page grid gap-4">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="mr-auto min-w-0">
+          <h1 className="truncate text-2xl font-semibold">{snap?.home || t("nav.home")}</h1>
+          {snap && (
+            <p className="muted text-sm">
+              {t("home.takenAt", { when: when(snap.taken_at, zone) })} · {t("home.deviceCount", { count: snap.devices.length })}
+            </p>
+          )}
+        </div>
+        <PaidAction tool="latest_snapshot" label={t("home.latest")} tip={t("home.latestTip")} icon={<RefreshCw size={16} aria-hidden />} busy={busy} primary onRun={read(latestSnapshot)} />
+        <PaidAction tool="live_snapshot" label={t("home.live")} tip={t("home.liveTip")} icon={<Zap size={16} aria-hidden />} busy={busy} onRun={read(liveSnapshot)} />
+        <span className="inline-flex rounded-full border border-[var(--tb-line)] p-0.5" role="group" aria-label={t("home.units")}>
+          {(["F", "C"] as const).map((u) => (
+            <button key={u} type="button" onClick={() => pickUnit(u)} aria-pressed={temp === u} className={`rounded-full px-3 py-1 text-sm ${temp === u ? "bg-[var(--tb-accent)] text-[var(--tb-on-accent)]" : ""}`}>
+              °{u}
+            </button>
+          ))}
+        </span>
+      </header>
+
+      {error && (
+        <p role="alert" className="card p-3 text-sm">
+          {error}
+        </p>
+      )}
+      {snap && !snap.complete && <p className="card p-3 text-sm">{t("home.partial")}</p>}
+      {!snap && !error && <p className="card muted p-6 text-center text-sm">{busy ? t("app.loading") : t("home.empty")}</p>}
+
+      {snap && (
+        <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {byRoom(snap.devices).map(({ room, devices }) => (
+            <section key={room} className="card grid gap-2 p-3">
+              <h2 className="text-sm font-semibold">{room}</h2>
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
+                {devices.map((d) => (
+                  <DeviceTile key={d.device_id} device={d} temp={temp} />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -84,3 +84,18 @@ async def test_a_wake_no_relay_accepts_is_an_error(reader, relays):
     relays.accept = False
     with pytest.raises(ValueError, match="no relay"):
         await reader.wake(timeout=5)
+
+
+async def test_presence_says_which_relays_hold_each_snapshot(reader, agent, relays):
+    now = int(time.time())
+    agent.publish(example("old", iso(now - 600)), created_at=now - 600)
+    agent.publish(example("new", iso(now - 60)), created_at=now - 60)
+    relays.held[AGENT_RELAYS[1]].pop()  # one relay lost the newest wrap
+    found = await reader.presence(3600)
+    assert found.relays == AGENT_RELAYS
+    assert [s.snapshot_id for s in found.snapshots] == ["new", "old"]
+    assert found.held_by == {"new": {AGENT_RELAYS[0]}, "old": set(AGENT_RELAYS)}
+    # Each relay is asked on its own, for exactly the window.
+    asked = [(urls, q) for urls, q in relays.queries if q.get("kinds") == [1059]]
+    assert sorted(urls[0] for urls, _ in asked) == sorted(AGENT_RELAYS)
+    assert all(len(urls) == 1 and now - 3600 - 2 <= q["since"] <= now - 3600 + 2 for urls, q in asked)

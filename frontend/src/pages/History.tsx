@@ -1,0 +1,100 @@
+/**
+ * History: a small chart per reading per device, across the snapshots the
+ * relays still hold (up to five days). Owners only; read on request.
+ */
+
+import { useState } from "react";
+import { ChartLine } from "lucide-react";
+import { useTimezone } from "@tollbooth-dpyc/web/react";
+import PaidAction from "../components/PaidAction.tsx";
+import Sparkline from "../components/Sparkline.tsx";
+import { readingText } from "../components/DeviceTile.tsx";
+import { useAgent } from "../lib/agent.ts";
+import { storedTempUnit } from "../lib/home.ts";
+import { snapshotHistory, type History as Past } from "../lib/mcp.ts";
+import { when } from "../lib/time.ts";
+import { useT } from "../i18n/index.ts";
+
+let kept: { agent: string; past: Past } | null = null;
+
+const epoch = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+export default function History() {
+  const t = useT();
+  const [, zone] = useTimezone();
+  const [agent] = useAgent();
+  const [past, setPast] = useState<Past | null>(kept?.agent === agent ? kept.past : null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const temp = storedTempUnit(navigator.language);
+
+  const load = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await snapshotHistory(agent);
+      kept = { agent, past: next };
+      setPast(next);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const from = past ? epoch(past.oldest_at) : 0;
+  const to = past ? epoch(past.newest_at) : 0;
+
+  return (
+    <div className="page grid gap-4">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="mr-auto min-w-0">
+          <h1 className="truncate text-2xl font-semibold">{past?.home ? `${past.home} · ${t("nav.history")}` : t("nav.history")}</h1>
+          {past && (
+            <p className="muted text-sm">
+              {t("history.span", { count: past.snapshots, from: when(past.oldest_at, zone), to: when(past.newest_at, zone) })}
+            </p>
+          )}
+        </div>
+        <PaidAction tool="snapshot_history" label={t("history.load")} tip={t("history.loadTip")} icon={<ChartLine size={16} aria-hidden />} busy={busy} primary onRun={load} />
+      </header>
+
+      {error && (
+        <p role="alert" className="card p-3 text-sm">
+          {error}
+        </p>
+      )}
+      {!past && !error && <p className="card muted p-6 text-center text-sm">{busy ? t("app.loading") : t("history.empty")}</p>}
+
+      {past && (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {past.devices.map((d) => (
+            <section key={d.device_id} className="card grid content-start gap-2 p-3">
+              <h2 className="flex items-baseline justify-between gap-2">
+                <span className="truncate font-semibold">{d.accessory}</span>
+                <span className="muted shrink-0 text-xs">{d.room}</span>
+              </h2>
+              {d.series.map((s) => {
+                const values = s.points.map(([, v]) => v);
+                const last = s.points[s.points.length - 1];
+                const word = (v: number) => readingText({ ...s, value: v }, temp, t);
+                return (
+                  <div key={`${s.service}/${s.characteristic_type}`} className="grid gap-0.5">
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <span className="muted truncate">{s.name}</span>
+                      <span className="shrink-0">
+                        <strong className="text-sm">{word(last[1])}</strong>
+                        <span className="muted"> · {t("history.range", { min: word(Math.min(...values)), max: word(Math.max(...values)) })}</span>
+                      </span>
+                    </div>
+                    <Sparkline points={s.points} from={from} to={to} label={`${d.accessory} · ${s.name}`} />
+                  </div>
+                );
+              })}
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

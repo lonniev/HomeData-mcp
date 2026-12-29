@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from homedata_mcp.spec import SNAPSHOT_KIND, assemble, device_summary, in_room
+from homedata_mcp.spec import SNAPSHOT_KIND, assemble, device_summary, epoch, in_room, series, typical_gap
 from tests.helpers import EXAMPLE, example
 
 
@@ -75,3 +75,50 @@ def test_a_device_summary_drops_readings():
     assert "readings" not in summary
     assert summary["battery"] == {"level": 9, "low": True, "charging": None}
     assert summary["reachable"] is False
+
+
+def test_the_typical_gap_is_the_median_so_a_wake_does_not_shorten_it():
+    assert typical_gap([]) is None and typical_gap([100]) is None
+    # Ticks every 300 s, one wake answered 20 s after the third tick.
+    assert typical_gap([1200, 900, 620, 600, 300, 0]) == 300
+
+
+def _taken(snapshot_id, at, devices):
+    return _rumor(example(snapshot_id, at) | {"devices": devices})
+
+
+def _sensor(value, observed_at, **more):
+    reading = {"service": "Temperature", "service_type": "8A", "characteristic_type": "11",
+               "name": "Current Temperature", "value": value, "unit": "°C", "observed_at": observed_at}
+    return {"device_id": "d1", "accessory": "Mudroom Sensor", "room": "Mudroom", "readings": [reading]} | more
+
+
+def test_series_are_oldest_first_named_by_the_newest_snapshot_and_numeric_only():
+    snaps = assemble([
+        _taken("a", "2026-12-28T23:00:00Z", [_sensor(18.0, "2026-12-28T22:59:50Z", room="Hall")]),
+        _taken("b", "2026-12-28T23:05:00Z", [_sensor(True, "2026-12-28T23:04:50Z")]),
+        _taken("c", "2026-12-28T23:10:00Z", [_sensor("warm", "2026-12-28T23:09:50Z")]),
+    ])
+    [device] = series(snaps, 10)
+    assert device["room"] == "Mudroom" and device["accessory"] == "Mudroom Sensor"
+    [line] = device["series"]
+    assert line["unit"] == "°C" and line["name"] == "Current Temperature"
+    assert line["points"] == [[epoch("2026-12-28T22:59:50Z"), 18.0], [epoch("2026-12-28T23:04:50Z"), 1]]
+
+
+def test_a_reading_without_a_good_time_takes_the_snapshots():
+    [snap] = assemble([_taken("a", "2026-12-28T23:00:00Z", [_sensor(18.0, "yesterday")])])
+    assert series([snap], 10)[0]["series"][0]["points"] == [[epoch("2026-12-28T23:00:00Z"), 18.0]]
+
+
+def test_a_device_with_nothing_to_draw_is_left_out():
+    [snap] = assemble([_taken("a", "2026-12-28T23:00:00Z", [_sensor("warm", "2026-12-28T22:59:50Z")])])
+    assert series([snap], 10) == []
+
+
+def test_series_are_thinned_evenly_and_keep_the_newest_point():
+    snaps = assemble([_taken(f"s{i}", f"2026-12-28T23:{i:02d}:00Z", [_sensor(float(i), f"2026-12-28T23:{i:02d}:00Z")])
+                      for i in range(10)])
+    points = series(snaps, 4)[0]["series"][0]["points"]
+    assert [v for _, v in points] == [0.0, 3.0, 6.0, 9.0]
+    assert len(series(snaps, 20)[0]["series"][0]["points"]) == 10

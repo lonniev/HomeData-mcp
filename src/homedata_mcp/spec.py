@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import pairwise
+from statistics import median
 from typing import Any
 
 SNAPSHOT_KIND = 4360
@@ -66,6 +68,11 @@ def _tag(tags: list[Any], name: str) -> list[Any] | None:
 
 def _time(value: str) -> datetime:
     return datetime.fromisoformat(value)
+
+
+def epoch(value: str) -> int:
+    """An ISO-8601 time from a snapshot, as whole seconds since 1970."""
+    return int(_time(value).timestamp())
 
 
 def _owners(content: dict[str, Any]) -> frozenset[str]:
@@ -130,3 +137,64 @@ def in_room(devices: list[dict[str, Any]], room: str) -> list[dict[str, Any]]:
     if not wanted:
         return devices
     return [d for d in devices if str(d.get("room", "")).casefold() == wanted]
+
+
+def typical_gap(times: list[int]) -> int | None:
+    """The median gap in seconds between consecutive times, or None with fewer than two.
+
+    The median, so a wake's extra snapshot between two ticks does not shorten
+    the publish interval it shows.
+    """
+    ordered = sorted(times)
+    gaps = [b - a for a, b in pairwise(ordered)]
+    return int(median(gaps)) if gaps else None
+
+
+def _number(value: Any) -> float | int | None:
+    """A reading's value as a number a chart can draw; True/False are 1/0."""
+    if isinstance(value, bool):
+        return int(value)
+    return value if isinstance(value, int | float) else None
+
+
+def series(snapshots: list[Snapshot], max_points: int) -> list[dict[str, Any]]:
+    """Each device's numeric readings across ``snapshots`` (newest first), for charts.
+
+    A device is named as the newest snapshot names it. Each reading becomes
+    a series of ``[epoch, value]`` points, oldest first, thinned evenly to at
+    most ``max_points`` with the newest point always kept. Text readings are
+    left out: there is nothing to draw.
+    """
+    devices: dict[str, dict[str, Any]] = {}
+    for snap in reversed(snapshots):
+        for device in snap.devices:
+            entry = devices.setdefault(str(device.get("device_id")), {"lines": {}})
+            entry.update({k: device.get(k) for k in ("device_id", "accessory", "room")})
+            for reading in device.get("readings") or []:
+                value = _number(reading.get("value")) if isinstance(reading, dict) else None
+                if value is None:
+                    continue
+                key = f"{reading.get('service_type')}/{reading.get('characteristic_type')}"
+                line = entry["lines"].setdefault(key, {
+                    k: reading.get(k) for k in ("service", "name", "characteristic_type", "unit")} | {"points": []})
+                line["points"].append([_observed(reading, snap), value])
+    out = []
+    for entry in devices.values():
+        lines = [line | {"points": _thin(line["points"], max_points)} for line in entry.pop("lines").values()]
+        if lines:
+            out.append(entry | {"series": lines})
+    return out
+
+
+def _observed(reading: dict[str, Any], snap: Snapshot) -> int:
+    """When a reading was read; the snapshot's time when it does not say, or says it badly."""
+    try:
+        return epoch(str(reading["observed_at"]))
+    except (KeyError, TypeError, ValueError):
+        return epoch(snap.taken_at)
+
+
+def _thin(points: list[list[Any]], most: int) -> list[list[Any]]:
+    """At most ``most`` points, evenly spaced, ending with the newest."""
+    step = -(-len(points) // most)
+    return points[::-1][::step][::-1]
