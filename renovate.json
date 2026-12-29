@@ -1,1 +1,4 @@
-{ "extends": ["local>lonniev/dpyc-community:renovate-config"] }
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["local>lonniev/dpyc-community:renovate-config"]
+}
