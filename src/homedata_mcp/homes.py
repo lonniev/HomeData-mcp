@@ -128,6 +128,49 @@ def resolve_agent(agent: str) -> str:
     return resolve_npub(agent.strip())
 
 
+#: Hidden entries one patron may keep. Older ones fall off first; a hidden
+#: entry whose snapshots have expired (5 days) hides nothing any more.
+MAX_HIDDEN = 200
+
+
+def _hidden_rows(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        key = item.get("key")
+        removed_at = item.get("removed_at")
+        if not isinstance(key, str) or not key or key in seen:
+            continue
+        if isinstance(removed_at, bool) or not isinstance(removed_at, int | float):
+            continue
+        seen.add(key)
+        seen_at = item.get("seen_at")
+        if isinstance(seen_at, bool) or not isinstance(seen_at, int | float):
+            seen_at = None
+        out.append({"key": key, "removed_at": float(removed_at), "seen_at": seen_at})
+    return out[-MAX_HIDDEN:]
+
+
+def split_record(raw: Any) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    """``(saved, hidden)`` from the stored row.
+
+    The row was a plain list of saved homes; it is now
+    ``{"saved": [...], "hidden": [...]}``. Both forms read.
+    """
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return [], []
+    if isinstance(raw, dict):
+        return _saved_rows(raw.get("saved")), _hidden_rows(raw.get("hidden"))
+    return _saved_rows(raw), []
+
+
 def _saved_rows(raw: Any) -> list[dict[str, str]]:
     if isinstance(raw, str):
         try:
@@ -157,10 +200,11 @@ def _saved_rows(raw: Any) -> list[dict[str, str]]:
 
 
 class MemoryHomes:
-    """In-process bookmarks, for tests."""
+    """In-process bookmarks and hidden entries, for tests."""
 
     def __init__(self) -> None:
         self.rows: dict[str, list[dict[str, str]]] = {}
+        self.hidden: dict[str, list[dict[str, Any]]] = {}
 
     async def load(self, npub: str) -> list[dict[str, str]]:
         return [dict(r) for r in self.rows.get(npub, [])]
@@ -168,24 +212,41 @@ class MemoryHomes:
     async def save(self, npub: str, homes: list[dict[str, str]]) -> None:
         self.rows[npub] = [dict(r) for r in homes]
 
+    async def load_hidden(self, npub: str) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.hidden.get(npub, [])]
+
+    async def save_hidden(self, npub: str, hidden: list[dict[str, Any]]) -> None:
+        self.hidden[npub] = [dict(r) for r in hidden]
+
 
 class PropertyHomes:
-    """Bookmarks in the wheel's property store."""
+    """Bookmarks and hidden entries in the wheel's property store, one row per patron."""
 
     def __init__(self, runtime: Any) -> None:
         self.runtime = runtime
 
-    async def load(self, npub: str) -> list[dict[str, str]]:
+    async def _record(self, npub: str) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
         stored = await (await self.runtime.property_store()).values(npub)
-        raw = stored.get(HOMES_PROPERTY, ([], ""))[0]
-        return _saved_rows(raw)
+        return split_record(stored.get(HOMES_PROPERTY, ([], ""))[0])
 
-    async def save(self, npub: str, homes: list[dict[str, str]]) -> None:
+    async def _write(self, npub: str, saved: list[dict[str, str]], hidden: list[dict[str, Any]]) -> None:
         store = await self.runtime.property_store()
-        if homes:
-            await store.set(npub, HOMES_PROPERTY, homes)
+        if saved or hidden:
+            await store.set(npub, HOMES_PROPERTY, {"saved": saved, "hidden": hidden})
         else:
             await store.clear(npub, HOMES_PROPERTY)
+
+    async def load(self, npub: str) -> list[dict[str, str]]:
+        return (await self._record(npub))[0]
+
+    async def save(self, npub: str, homes: list[dict[str, str]]) -> None:
+        await self._write(npub, homes, (await self._record(npub))[1])
+
+    async def load_hidden(self, npub: str) -> list[dict[str, Any]]:
+        return (await self._record(npub))[1]
+
+    async def save_hidden(self, npub: str, hidden: list[dict[str, Any]]) -> None:
+        await self._write(npub, (await self._record(npub))[0], hidden)
 
 
 async def discovery_relays(io: RelayIO) -> list[str]:
@@ -314,6 +375,54 @@ def group_by_home(by_agent: dict[str, list[Snapshot]]) -> dict[str, dict[str, An
     return groups
 
 
+def fold_legacy(groups: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Fold an agent's older snapshots that carry no ``home.id`` into its home.
+
+    A legacy group is keyed by the agent npub. When that agent also
+    published snapshots with a ``home.id``, and they all name one home, the
+    legacy snapshots join that home and the separate entry goes away. An
+    agent whose id-bearing snapshots name two homes is left alone, and so is
+    an agent that never published an id: nothing says which home it is.
+    """
+    homes_of: dict[str, list[str]] = {}
+    for key, group in groups.items():
+        if group["home_id"]:
+            for agent_hex in group["agents"]:
+                homes_of.setdefault(agent_hex, []).append(key)
+    folded = {key: group for key, group in groups.items() if group["home_id"]}
+    for key, group in groups.items():
+        if group["home_id"]:
+            continue
+        targets = {t for agent_hex in group["agents"] for t in homes_of.get(agent_hex, [])}
+        if len(targets) != 1:
+            folded[key] = group
+            continue
+        home = folded[targets.pop()]
+        home["snaps"] = _newest_first([*home["snaps"], *group["snaps"]])
+        agents = {a: list(v) for a, v in home["agents"].items()}
+        for agent_hex, snaps in group["agents"].items():
+            agents[agent_hex] = _newest_first([*agents.get(agent_hex, []), *snaps])
+        home["agents"] = dict(sorted(agents.items(), key=lambda item: epoch(item[1][0].taken_at), reverse=True))
+        home.setdefault("legacy_keys", []).append(key)
+    return folded
+
+
+def is_hidden(hidden: dict[str, Any], newest: str | None, now: float) -> bool:
+    """Whether a removed entry stays off the list.
+
+    It comes back once the entry publishes again: its newest snapshot is
+    later than the newest one it had when it was removed. An entry with no
+    snapshot then comes back on any snapshot taken after the removal. A
+    removal older than the 5 days relays keep snapshots hides nothing.
+    """
+    if now - hidden["removed_at"] > HISTORY_SECONDS:
+        return False
+    if newest is None:
+        return True
+    mark = hidden["seen_at"] if hidden["seen_at"] is not None else hidden["removed_at"]
+    return epoch(newest) <= mark
+
+
 async def snapshots_for_home(*, io: RelayIO, reader_private_hex: str, home_id: str = "",
                              agent_npub: str = "", within_seconds: float = HISTORY_SECONDS
                              ) -> tuple[list[Snapshot], dict[str, list[Snapshot]]]:
@@ -364,7 +473,12 @@ async def describe_home(*, io: RelayIO, agents: dict[str, list[Snapshot]],
                         now: float, caller_hex: str, home_id: str = "", key: str = "") -> dict[str, Any]:
     pulse = freshness(agents, now)
     agent_hex = next(iter(agents), "")
-    nip05 = await agent_nip05(io, agent_hex) if agent_hex else ""
+    # The newest publisher's NIP-05, or the next agent's when it has none.
+    nip05 = ""
+    for candidate in agents:
+        nip05 = await agent_nip05(io, candidate)
+        if nip05:
+            break
     # A bookmark that does not name the caller: no home name and no device
     # count, and last_snapshot_at only as a publishing time (as agent_status).
     home_name = readable.home if readable else ""
@@ -391,16 +505,14 @@ async def describe_home(*, io: RelayIO, agents: dict[str, list[Snapshot]],
     }
 
 
-async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: str,
-                     caller_hex: str, limit: int = PAGE_DEFAULT, offset: int = 0,
-                     now: float | None = None) -> dict[str, Any]:
-    """Homes from discovery that name the caller as owner or reader, merged with their bookmarks."""
-    now = time.time() if now is None else now
+async def _entries(*, io: RelayIO, reader_private_hex: str, store: Any, npub: str,
+                   caller_hex: str, now: float) -> list[dict[str, Any]]:
+    """Every entry ``my_homes`` would list for this patron, hidden ones included, newest first."""
     discovered = await scan_snapshots(io, reader_private_hex)
     saved = await store.load(npub)
     saved_by = {row["agent_npub"]: row for row in saved}
 
-    groups = group_by_home(discovered)
+    groups = fold_legacy(group_by_home(discovered))
     rows: dict[str, dict[str, Any]] = {}
     for key, group in groups.items():
         readable = _readable_newest(group["snaps"], caller_hex)
@@ -412,6 +524,7 @@ async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: 
             io=io, agents=group["agents"], readable=readable, caller_hex=caller_hex,
             label=(bookmark or {}).get("label", ""), registered=bookmark is not None, now=now,
             home_id=group["home_id"], key=key)
+        rows[key]["legacy_keys"] = list(group.get("legacy_keys", []))
 
     for bookmark in saved:
         agent_npub = bookmark["agent_npub"]
@@ -428,14 +541,50 @@ async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: 
             label=bookmark.get("label", ""), registered=True, now=now,
             home_id=home_id, key=key)
 
-    ordered = sorted(rows.values(),
-                     key=lambda r: (r["last_snapshot_at"] or "", r["label"]), reverse=True)
-    return page_of(ordered, limit, offset)
+    return sorted(rows.values(), key=lambda r: (r["last_snapshot_at"] or "", r["label"]), reverse=True)
 
 
-async def add_home(store: Any, npub: str, agent: str, label: str = "") -> dict[str, Any]:
+def _hide_keys(row: dict[str, Any]) -> list[str]:
+    """The keys a removal of this entry records: its own, and any legacy entry folded into it."""
+    return [row["key"], *row.get("legacy_keys", [])]
+
+
+async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: str,
+                     caller_hex: str, limit: int = PAGE_DEFAULT, offset: int = 0,
+                     now: float | None = None) -> dict[str, Any]:
+    """Homes from discovery that name the caller as owner or reader, merged with their bookmarks.
+
+    Entries this patron removed stay off the list until they publish again.
+    """
+    now = time.time() if now is None else now
+    entries = await _entries(io=io, reader_private_hex=reader_private_hex, store=store, npub=npub,
+                             caller_hex=caller_hex, now=now)
+    hidden = {h["key"]: h for h in await store.load_hidden(npub)}
+    shown = []
+    for row in entries:
+        # Only the entry's own key hides it: a legacy entry removed before it
+        # folded into a home does not take that home off the list.
+        mark = hidden.get(row["key"])
+        if mark and is_hidden(mark, row["last_snapshot_at"], now):
+            continue
+        row.pop("legacy_keys", None)
+        shown.append(row)
+    return page_of(shown, limit, offset)
+
+
+async def add_home(store: Any, npub: str, agent: str, label: str = "", *, io: RelayIO | None = None,
+                  reader_private_hex: str = "", caller_hex: str = "") -> dict[str, Any]:
+    """Save a bookmark. Adding an entry this patron removed puts it back on the list."""
     agent_npub = resolve_agent(agent)
     text = clean_label(label)
+    keys = {agent_npub}
+    if io is not None:
+        entries = await _entries(io=io, reader_private_hex=reader_private_hex, store=store, npub=npub,
+                                 caller_hex=caller_hex, now=time.time())
+        for row in entries:
+            if agent_npub in row["agent_npubs"] or row["key"] == agent_npub:
+                keys.update(_hide_keys(row))
+    await _unhide(store, npub, keys)
     saved = await store.load(npub)
     if any(row["agent_npub"] == agent_npub for row in saved):
         if text:
@@ -452,14 +601,53 @@ async def add_home(store: Any, npub: str, agent: str, label: str = "") -> dict[s
     return {"agent_npub": agent_npub, "label": text, "registered": True}
 
 
-async def remove_home(store: Any, npub: str, agent: str) -> dict[str, Any]:
-    agent_npub = resolve_agent(agent)
+async def _unhide(store: Any, npub: str, keys: set[str]) -> None:
+    hidden = await store.load_hidden(npub)
+    kept = [h for h in hidden if h["key"] not in keys]
+    if len(kept) != len(hidden):
+        await store.save_hidden(npub, kept)
+
+
+async def remove_home(store: Any, npub: str, agent: str = "", *, io: RelayIO, reader_private_hex: str,
+                      caller_hex: str, home_id: str = "", now: float | None = None) -> dict[str, Any]:
+    """Take one entry off this patron's Homes list, and drop its bookmark.
+
+    The entry is named by its ``home_id`` or, for an entry without one, by
+    its agent npub. Only this patron's list changes: no snapshot is deleted,
+    and the entry comes back if it publishes again after the removal.
+    """
+    now = time.time() if now is None else now
+    home_id = home_id.strip()
+    agent_npub = resolve_agent(agent) if agent.strip() else ""
+    if not home_id and not agent_npub:
+        raise ValueError("home_id or agent_npub is required")
+    entries = await _entries(io=io, reader_private_hex=reader_private_hex, store=store, npub=npub,
+                             caller_hex=caller_hex, now=now)
+    if home_id:
+        row = next((r for r in entries if r["key"] == home_id), None)
+    else:
+        row = next((r for r in entries if r["key"] == agent_npub), None) or next(
+            (r for r in entries if agent_npub in r["agent_npubs"]), None)
+    if row is None and not home_id:
+        # A bookmark whose agent published nothing this reader can see.
+        saved = await store.load(npub)
+        if any(b["agent_npub"] == agent_npub for b in saved):
+            row = {"key": agent_npub, "agent_npubs": [agent_npub], "last_snapshot_at": None}
+    if row is None:
+        raise ValueError("that home is not in your list")
+
     saved = await store.load(npub)
-    kept = [row for row in saved if row["agent_npub"] != agent_npub]
-    if len(kept) == len(saved):
-        raise ValueError("that home is not in your saved list")
-    await store.save(npub, kept)
-    return {"agent_npub": agent_npub, "registered": False}
+    kept = [b for b in saved if b["agent_npub"] not in row["agent_npubs"] and b["agent_npub"] != row["key"]]
+    if len(kept) != len(saved):
+        await store.save(npub, kept)
+
+    keys = set(_hide_keys(row))
+    seen_at = epoch(row["last_snapshot_at"]) if row["last_snapshot_at"] else None
+    hidden = [h for h in await store.load_hidden(npub)
+              if h["key"] not in keys and now - h["removed_at"] <= HISTORY_SECONDS]
+    hidden.extend({"key": k, "removed_at": now, "seen_at": seen_at} for k in sorted(keys))
+    await store.save_hidden(npub, hidden[-MAX_HIDDEN:])
+    return {"key": row["key"], "agent_npub": row.get("agent_npub", agent_npub), "registered": False, "removed": True}
 
 
 async def rename_home(store: Any, npub: str, agent: str, label: str) -> dict[str, Any]:

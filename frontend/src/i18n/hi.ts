@@ -121,6 +121,8 @@ const words: Translation = {
   "homes.nip05": "NIP-05",
   "homes.rename": "नाम बदलें",
   "homes.remove": "हटाएँ",
+  "homes.removeConfirm": "इस प्रविष्टि को अपनी सूची से हटाएँ? इसके स्नैपशॉट नहीं मिटाए जाते।",
+  "homes.cancel": "रद्द करें",
   "homes.save": "सहेजें",
   "homes.failed": "अभी घरों की सूची नहीं पढ़ी जा सकी।",
   "homes.notOwner": "सहेजा गया, लेकिन यह npub उस घर का मालिक नहीं है। HomeData ऐप में जोड़ें।",

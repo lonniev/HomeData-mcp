@@ -180,8 +180,10 @@ export async function addHome(agent: string, label = ""): Promise<Refusal & { ag
   return refuse(await callTool("add_home", { agent_npub: agent, label }), "add_home");
 }
 
-export async function removeHome(agent: string): Promise<Refusal> {
-  return refuse(await callTool("remove_home", { agent_npub: agent }), "remove_home");
+/** Free: take one entry off this patron's Homes list. No snapshot is deleted. */
+export async function removeHome(home: { home_id?: string; agent_npub: string }): Promise<Refusal> {
+  const args = home.home_id ? { home_id: home.home_id } : { agent_npub: home.agent_npub };
+  return refuse(await callTool("remove_home", args), "remove_home");
 }
 
 export async function renameHome(agent: string, label: string): Promise<Refusal> {
