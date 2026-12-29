@@ -1,0 +1,279 @@
+"""HomeData — Operator MCP that reads one home's Apple Home sensors.
+
+Standard DPYC tools (check_balance, purchase_credits, Secure Courier,
+Oracle, pricing, constraints) come from ``register_standard_tools`` in the
+tollbooth-dpyc wheel. Only domain tools are defined here.
+
+The HomeData app on a Mac in the house publishes gift-wrapped snapshots to
+Nostr for each npub on its allowlist; this operator's npub is one of them.
+Nothing runs between calls: a tool asks the relays, opens what is addressed
+here, and returns. Its only tables are the wheel's ledgers.
+
+Run locally:
+    python -m homedata_mcp.server
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastmcp import FastMCP
+from mcp.types import Icon
+from tollbooth.credential_templates import CredentialTemplate, FieldSpec
+from tollbooth.credential_validators import validate_btcpay_creds
+from tollbooth.npub import npub_to_hex
+from tollbooth.params import PatronNpub
+from tollbooth.runtime import OperatorRuntime, register_standard_tools
+from tollbooth.tool_identity import (
+    CREATES_REMOTE,
+    READS,
+    READS_REMOTE,
+    STANDARD_IDENTITIES,
+    ToolIdentity,
+)
+
+from homedata_mcp import __version__
+from homedata_mcp.config import get_settings
+from homedata_mcp.reader import HomeReader, NoRelays
+from homedata_mcp.relays import NostrRelays
+from homedata_mcp.spec import HISTORY_SECONDS, Snapshot, device_summary, in_room
+
+logger = logging.getLogger(__name__)
+
+REPO_URL = "https://github.com/lonniev/HomeData-mcp"
+SPEC_URL = "https://github.com/lonniev/HomeData-agent/blob/main/SPEC.md"
+
+mcp = FastMCP(
+    "homedata-mcp",
+    version=__version__,
+    website_url=REPO_URL,
+    icons=[Icon(src="https://tollbooth-dpyc.com/dpyc-logo.png", mimeType="image/png")],
+    instructions=(
+        "HomeData — the sensors of an Apple Home, read from encrypted Nostr "
+        "snapshots. Monetized via Tollbooth DPYC Bitcoin Lightning "
+        "micropayments.\n\n"
+        "## What this is for\n"
+        "The HomeData app on a Mac in the house publishes a snapshot of every "
+        "HomeKit accessory to Nostr, gift-wrapped to each npub on its "
+        "allowlist. This operator is one of those readers. It never reaches "
+        "into the house and never controls a device.\n\n"
+        "## Tools\n"
+        "homedata_reader_identity (free) names this reader's npub, which the "
+        "app must allowlist, and the home it reads. homedata_latest_snapshot "
+        "returns the newest snapshot; homedata_list_devices lists devices, "
+        "optionally in one room; homedata_live_snapshot asks the app to "
+        "publish now and returns that snapshot. History is what the relays "
+        "still hold: up to 5 days. A call that finds nothing costs nothing.\n\n"
+        f"The event format: {SPEC_URL}\n\n"
+        "Every tool that takes an npub needs your connection to prove it: "
+        "call homedata_request_npub_proof, reply to the DM, then call "
+        "homedata_receive_npub_proof(patron_npub, nonce) once. Your connection "
+        "then holds the npub; pass only npub."
+    ),
+)
+
+# Frozen UUIDs — minted once at tool birth and never changed.
+READER_IDENTITY_UUID = "9ee0d40e-01c0-439f-8119-b3813e7f8825"
+LATEST_SNAPSHOT_UUID = "9ecefc16-9bb8-419f-8685-b8007128b5e2"
+LIST_DEVICES_UUID = "d5023c2e-a8ce-4e45-8409-8a5a532c5ed7"
+LIVE_SNAPSHOT_UUID = "e6742270-5829-4920-be7f-388ff0e7057c"
+
+_DOMAIN_TOOLS = [
+    ToolIdentity(
+        tool_id=READER_IDENTITY_UUID,
+        capability="reader_identity",
+        category="free",
+        title="Reader identity",
+        behavior=READS,
+        intent="Name the npub the HomeData app must allowlist, and the home it reads",
+    ),
+    ToolIdentity(
+        tool_id=LATEST_SNAPSHOT_UUID,
+        capability="latest_snapshot",
+        category="read",
+        title="Latest snapshot",
+        behavior=READS_REMOTE,
+        intent="Return the newest whole-home snapshot",
+    ),
+    ToolIdentity(
+        tool_id=LIST_DEVICES_UUID,
+        capability="list_devices",
+        category="read",
+        title="List devices",
+        behavior=READS_REMOTE,
+        intent="List the home's devices, optionally in one room",
+    ),
+    ToolIdentity(
+        tool_id=LIVE_SNAPSHOT_UUID,
+        capability="live_snapshot",
+        category="read",
+        title="Live snapshot",
+        behavior=CREATES_REMOTE,
+        intent="Ask the HomeData app to publish now and return that snapshot",
+    ),
+]
+
+TOOL_REGISTRY: dict[str, ToolIdentity] = {ti.tool_id: ti for ti in _DOMAIN_TOOLS}
+
+runtime = OperatorRuntime(
+    tool_registry={**STANDARD_IDENTITIES, **TOOL_REGISTRY},
+    operator_credential_template=CredentialTemplate(
+        service="homedata-operator",
+        version=1,
+        description="Operator credentials for BTCPay Lightning payments",
+        fields={
+            "btcpay_host": FieldSpec(
+                required=True, sensitive=True,
+                description="The URL of your BTCPay Server instance (e.g. https://btcpay.example.com).",
+            ),
+            "btcpay_api_key": FieldSpec(
+                required=True, sensitive=True,
+                description="Your BTCPay Server API key. Generate one under Account > Manage Account > API Keys.",
+            ),
+            "btcpay_store_id": FieldSpec(
+                required=True, sensitive=True,
+                description="Your BTCPay Store ID. Find it under Stores > Settings > General.",
+            ),
+        },
+    ),
+    operator_credential_greeting=(
+        "Hi — I'm HomeData, an MCP service that reads a home's sensors from "
+        "encrypted Nostr snapshots. You (or your AI agent) requested a "
+        "credential channel."
+    ),
+    service_name="HomeData",
+    credential_validator=validate_btcpay_creds,
+    holder_auth_url="https://homedata-mcp.fastmcp.app",
+)
+
+tool = register_standard_tools(
+    mcp,
+    "homedata",
+    runtime,
+    service_name="homedata-mcp",
+    service_version=__version__,
+)
+
+#: Longest look back a caller may ask for: the life of a wrap.
+MAX_WITHIN_HOURS = HISTORY_SECONDS / 3600
+#: Longest a live snapshot waits for the app to answer.
+MAX_WAIT_SECONDS = 60
+
+
+def _agent_npub() -> str:
+    npub = (get_settings().homedata_agent_npub or "").strip()
+    if not npub:
+        raise ValueError("HOMEDATA_AGENT_NPUB is not set; this operator reads no home yet")
+    return npub
+
+
+def reader() -> HomeReader:
+    """A reader for the configured home, keyed by this operator's nsec."""
+    nsec_hex = runtime._get_nsec_hex()
+    if not nsec_hex:
+        raise ValueError("operator nsec is not available; cannot open snapshots")
+    return HomeReader(agent_hex=npub_to_hex(_agent_npub()), reader_private_hex=nsec_hex,
+                      io=NostrRelays(get_settings().tollbooth_nostr_relays))
+
+
+async def _latest(within_hours: float) -> Snapshot:
+    """The newest snapshot, or ValueError, which refunds the call."""
+    if not 0 < within_hours <= MAX_WITHIN_HOURS:
+        raise ValueError(f"within_hours must be more than 0 and at most {MAX_WITHIN_HOURS:g}")
+    snap = await reader().latest(within_hours * 3600)
+    if snap is None:
+        raise ValueError(f"no snapshot in the last {within_hours:g} hour(s); "
+                         "is the HomeData app running and is this reader on its allowlist?")
+    return snap
+
+
+# ---------------------------------------------------------------------------
+# Free tools
+# ---------------------------------------------------------------------------
+
+
+@tool
+async def reader_identity() -> dict[str, Any]:
+    """Name this reader's npub, which the HomeData app must allowlist, and
+    the home it reads: the agent's npub and the relays its NIP-65 list names.
+
+    Free. ``agent_relays`` is empty, with a reason, when the agent's
+    relay list cannot be found.
+    """
+    out: dict[str, Any] = {"reader_npub": runtime.operator_npub(), "spec": SPEC_URL}
+    try:
+        out["agent_npub"] = _agent_npub()
+        out["agent_relays"] = await reader().relays()
+    except (ValueError, NoRelays) as exc:
+        out["agent_relays"] = []
+        out["note"] = str(exc)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Metered tools
+# ---------------------------------------------------------------------------
+
+
+@tool
+@runtime.paid_tool(LATEST_SNAPSHOT_UUID)
+async def latest_snapshot(within_hours: float = 1, npub: PatronNpub = "") -> dict[str, Any]:
+    """The newest whole-home snapshot: every device with its readings.
+
+    Readings are HomeKit characteristics as the app saw them; each has a
+    HAP ``characteristic_type``, a value, a unit and an ``observed_at``.
+    Nothing found costs nothing.
+
+    Args:
+        within_hours: How far back to look, up to 120 (5 days).
+    """
+    return (await _latest(within_hours)).as_dict()
+
+
+@tool
+@runtime.paid_tool(LIST_DEVICES_UUID)
+async def list_devices(room: str = "", within_hours: float = 1, npub: PatronNpub = "") -> dict[str, Any]:
+    """The home's devices from the newest snapshot, without their readings:
+    room, model, whether each is reachable, and its battery.
+
+    Args:
+        room: Only devices in this room (any case). Omit for all.
+        within_hours: How far back to look for a snapshot, up to 120.
+    """
+    snap = await _latest(within_hours)
+    return {"snapshot_id": snap.snapshot_id, "taken_at": snap.taken_at, "home": snap.home,
+            "devices": [device_summary(d) for d in in_room(snap.devices, room)]}
+
+
+@tool
+@runtime.paid_tool(LIVE_SNAPSHOT_UUID)
+async def live_snapshot(wait_seconds: int = 30, npub: PatronNpub = "") -> dict[str, Any]:
+    """Ask the HomeData app to read every accessory now, and return that
+    snapshot. An app that does not answer in time costs nothing.
+
+    Args:
+        wait_seconds: How long to wait for the answer, up to 60.
+    """
+    if not 0 < wait_seconds <= MAX_WAIT_SECONDS:
+        raise ValueError(f"wait_seconds must be more than 0 and at most {MAX_WAIT_SECONDS}")
+    snap = await reader().wake(wait_seconds)
+    if snap is None:
+        raise ValueError("the HomeData app did not answer; is it running and is this reader on its allowlist?")
+    return snap.as_dict()
+
+
+def main() -> None:
+    """Main entry point for the server."""
+    from tollbooth import validate_operator_tools
+
+    missing = validate_operator_tools(mcp, "homedata")
+    if missing:
+        import sys
+
+        print(f"\u26a0 Missing base-catalog tools: {', '.join(missing)}", file=sys.stderr)
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()
