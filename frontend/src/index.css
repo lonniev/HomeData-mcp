@@ -57,18 +57,74 @@ body,
   min-height: 100%;
 }
 
+html {
+  background: #120d33;
+}
+
 body {
   margin: 0;
-  background: var(--page);
-  color: var(--tb-ink);
+  background: transparent;
+  color: #efeaff;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
+#root {
+  position: relative;
+  isolation: isolate;
+}
+
 @layer components {
+  /* Decorative night house behind every page. FolioSteward keeps estate
+     photos as empty-alt scenery; FieldData pins a fixed layer because iOS
+     ignores a fixed background. Never a patron's home or readings. */
+  .site-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -10;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .site-backdrop img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 68% 42%;
+  }
+  .site-backdrop::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, rgb(10 8 28 / 0.74) 0%, rgb(12 9 36 / 0.58) 36%, rgb(8 6 22 / 0.8) 100%),
+      linear-gradient(90deg, rgb(8 6 22 / 0.58) 0%, rgb(8 6 22 / 0.28) 46%, rgb(8 6 22 / 0.52) 100%);
+  }
+  @media (max-width: 47.99rem) {
+    .site-backdrop img {
+      object-position: 78% 36%;
+    }
+    .site-backdrop::after {
+      background:
+        linear-gradient(180deg, rgb(10 8 28 / 0.8) 0%, rgb(12 9 36 / 0.68) 40%, rgb(8 6 22 / 0.86) 100%),
+        linear-gradient(90deg, rgb(8 6 22 / 0.5) 0%, rgb(8 6 22 / 0.34) 100%);
+    }
+  }
+  /* The backdrop is a still photograph: no ken-burns, parallax or fade, so
+     prefers-reduced-motion needs no extra rule. */
+  .site-header {
+    background: color-mix(in srgb, var(--tb-surface) 90%, transparent);
+    backdrop-filter: blur(12px);
+    color: var(--tb-ink);
+  }
+  .site-footer {
+    background: rgb(12 9 36 / 0.78);
+    color: #c6bdf0;
+    border-color: rgb(58 47 128 / 0.7);
+  }
   .card {
     border: 1px solid var(--tb-line);
     border-radius: 1rem;
     background: var(--tb-surface);
+    color: var(--tb-ink);
   }
   .chip {
     display: inline-flex;
@@ -120,6 +176,28 @@ body {
     margin-inline: auto;
     padding: 1rem 1rem 4.5rem;
     overflow-x: clip;
+    color: #efeaff;
+  }
+  .page .muted {
+    color: #c6bdf0;
+  }
+  .page .card,
+  .page .tile,
+  .page .chip,
+  .page .field {
+    color: var(--tb-ink);
+  }
+  .page .card .muted,
+  .page .tile .muted,
+  .page .chip .muted {
+    color: var(--tb-muted);
+  }
+  .page .card.sky,
+  .page .card.sky .muted {
+    color: #efeaff;
+  }
+  .page .card.sky .muted {
+    color: #c6bdf0;
   }
   .muted {
     color: var(--tb-muted);
@@ -132,6 +210,16 @@ body {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
+  }
+  .page .label {
+    color: #c6bdf0;
+  }
+  .page .card .label,
+  .page .tile .label {
+    color: var(--tb-muted);
+  }
+  .page .card.sky .label {
+    color: #c6bdf0;
   }
   /* The night sky behind the agent's card, as on the app icon. */
   .sky {
@@ -192,6 +280,7 @@ body {
     border: 1px solid var(--tb-line);
     border-radius: 1rem;
     background: var(--tb-surface);
+    color: var(--tb-ink);
     padding: 0.75rem;
     display: grid;
     gap: 0.35rem;

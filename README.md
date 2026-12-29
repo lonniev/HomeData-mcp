@@ -1,5 +1,7 @@
 # HomeData — operator
 
+![A modern house at blue hour, with smart sensors and violet Nostr-event particles rising from the roof.](frontend/public/hero.jpg)
+
 A Tollbooth DPYC™ Operator MCP for HomeData. It reads the encrypted Apple Home
 snapshots that [HomeData-agent](https://github.com/lonniev/HomeData-agent)
 publishes to Nostr, and serves them to patrons and to peer MCPs such as

@@ -36,6 +36,18 @@ const NAV: SiteNavClassNames = {
   signOut: "block w-full px-3 py-2 text-left text-sm hover:bg-[var(--tb-surface-2)]",
 };
 
+/** Decorative night house. Empty alt: scenery, never a patron's home. */
+function Backdrop() {
+  return (
+    <div className="site-backdrop" aria-hidden="true">
+      <picture>
+        <source srcSet="/hero.webp" type="image/webp" />
+        <img src="/hero.jpg" alt="" width={1280} height={720} decoding="async" />
+      </picture>
+    </div>
+  );
+}
+
 function Brand() {
   return (
     <Link to="/" className="mr-2 flex shrink-0 items-center gap-2 font-semibold tracking-tight">
@@ -68,7 +80,7 @@ function Nav() {
     { href: "/prices", label: t("nav.prices"), icon: <Tag size={16} aria-hidden /> },
   ];
   return (
-    <header className="border-b border-[var(--tb-line)] bg-[var(--tb-surface)] px-3 py-2 sm:px-4">
+    <header className="site-header border-b border-[var(--tb-line)] px-3 py-2 sm:px-4">
       <SiteNav
         brand={<Brand />}
         items={items}
@@ -98,7 +110,7 @@ function Footer() {
   const t = useT();
   const { status } = useAppShell();
   return (
-    <footer className="border-t border-[var(--tb-line)] px-4 py-3 text-center text-xs text-[var(--tb-muted)]">
+    <footer className="site-footer border-t px-4 py-3 text-center text-xs">
       HomeData v{__APP_VERSION__} · {__BUILD_COMMIT__}
       {status?.version ? ` · MCP ${status.version}` : ""} · {t("app.footer")}
     </footer>
@@ -118,22 +130,25 @@ function Site() {
   useDebugLog();
   return (
     <BrowserRouter>
-      <Nav />
-      <main className="flex-1">
-        <Suspense fallback={<p className="page muted text-sm">{t("app.loading")}</p>}>
-          <Routes>
-            <Route index element={<Status />} />
-            <Route path="signin" element={session.signedIn ? <Navigate to="/home" replace /> : <SignIn gate={gate} />} />
-            <Route path="prices" element={<Prices />} />
-            <Route path="home" element={<Guard><Home /></Guard>} />
-            <Route path="history" element={<Guard><History /></Guard>} />
-            <Route path="wallet" element={<Guard><Credits /></Guard>} />
-            <Route path="profile" element={<Guard><Profile /></Guard>} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
-      </main>
-      <Footer />
+      <div className="flex min-h-dvh flex-col">
+        <Backdrop />
+        <Nav />
+        <main className="flex-1">
+          <Suspense fallback={<p className="page muted text-sm">{t("app.loading")}</p>}>
+            <Routes>
+              <Route index element={<Status />} />
+              <Route path="signin" element={session.signedIn ? <Navigate to="/home" replace /> : <SignIn gate={gate} />} />
+              <Route path="prices" element={<Prices />} />
+              <Route path="home" element={<Guard><Home /></Guard>} />
+              <Route path="history" element={<Guard><History /></Guard>} />
+              <Route path="wallet" element={<Guard><Credits /></Guard>} />
+              <Route path="profile" element={<Guard><Profile /></Guard>} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </main>
+        <Footer />
+      </div>
     </BrowserRouter>
   );
 }
