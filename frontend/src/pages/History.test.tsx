@@ -10,11 +10,12 @@ vi.mock("../lib/mcp.ts", () => ({
   priceOf: (t: string) => priceOf(t),
 }));
 
-const { default: History } = await import("./History.tsx");
+const { default: History, forgetHistory } = await import("./History.tsx");
 const { registerHomeData } = await import("../i18n/index.ts");
 await registerHomeData();
 
 beforeEach(() => {
+  forgetHistory();
   snapshotHistory.mockReset();
   priceOf.mockReset().mockResolvedValue(3);
 });
@@ -43,11 +44,12 @@ describe("History", () => {
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });
 
-  it("hands off to the error, not the scroller, when the read fails", async () => {
+  it("hands off to a friendly error, not the scroller or the raw refusal, when the read fails", async () => {
     snapshotHistory.mockRejectedValue(new Error("history refused"));
     render(<MemoryRouter><History /></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: /Load 5 days/ }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("history refused");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The history could not be read just now.");
+    expect(screen.queryByText("history refused")).not.toBeInTheDocument();
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });
 });
