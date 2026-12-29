@@ -9,7 +9,7 @@ from pynostr.key import PrivateKey
 
 from homedata_mcp import giftwrap
 from homedata_mcp.reader import HomeReader, NoRelays
-from homedata_mcp.spec import BACKDATE_SECONDS, WAKE_KIND
+from homedata_mcp.spec import WAKE_KIND
 from tests.helpers import AGENT_RELAYS, BOOTSTRAP, FakeAgent, example, iso
 
 
@@ -31,26 +31,35 @@ async def test_latest_is_the_newest_snapshot_addressed_here(reader, agent, relay
     now = int(time.time())
     agent.publish(example("old", iso(now - 600)), created_at=now - 600)
     agent.publish(example("new", iso(now - 60)), created_at=now - 60)
-    snap = await reader.latest(3600)
-    assert snap is not None and snap.snapshot_id == "new"
+    [snap, _] = await reader.recent(3600)
+    assert snap.snapshot_id == "new"
     urls, query = relays.queries[-1]
     assert urls == AGENT_RELAYS
     assert query["#p"] == [reader.reader_hex] and query["kinds"] == [1059]
-    assert query["since"] <= now - 3600 - BACKDATE_SECONDS + 5
+    # Wraps carry their real time, so the relays are asked for exactly the window.
+    assert now - 3600 - 2 <= query["since"] <= now - 3600 + 2
 
 
-async def test_snapshots_older_than_asked_are_left_out(reader, agent):
+async def test_the_window_is_real_time_with_no_lookback(reader, agent, relays):
     now = int(time.time())
-    agent.publish(example("old", iso(now - 7200)), created_at=now - 7200)
-    assert await reader.latest(3600) is None
+    agent.publish(example("outside", iso(now - 3700)), created_at=now - 3700)
+    agent.publish(example("inside", iso(now - 3500)), created_at=now - 3500)
+    assert [s.snapshot_id for s in await reader.recent(3600)] == ["inside"]
+    assert [s.snapshot_id for s in await reader.recent(3800)] == ["inside", "outside"]
+
+
+async def test_a_limit_goes_to_the_relays(reader, agent, relays):
+    agent.publish(example("s1"))
+    await reader.recent(3600, limit=10)
+    assert relays.queries[-1][1]["limit"] == 10
 
 
 async def test_a_snapshot_sealed_by_another_key_is_ignored(reader, agent, relays):
     impostor = FakeAgent(relays, readers=[reader.reader_hex])
     impostor.publish(example("forged"))
-    assert await reader.latest(3600) is None
+    assert await reader.recent(3600) == []
     agent.publish(example("real"))
-    assert (await reader.latest(3600)).snapshot_id == "real"
+    assert [x.snapshot_id for x in await reader.recent(3600)] == ["real"]
 
 
 async def test_a_wake_is_answered_by_the_snapshot_that_names_it(reader, agent, relays):

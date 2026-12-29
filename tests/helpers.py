@@ -1,7 +1,8 @@
 """A HomeData agent and the relays it publishes to, in process.
 
-The agent side follows SPEC.md: it publishes a NIP-65 list, wraps each
-snapshot once per allowlisted reader, and answers an allowlisted wake with
+The agent side follows SPEC.md: it publishes a NIP-65 list, names the
+home's owners in each snapshot, wraps it once per allowlisted reader with
+its real ``created_at``, and answers an allowlisted wake with
 a fresh snapshot tagged ``wake``. Snapshot content is the spec's own
 example (fixtures/snapshot.json).
 """
@@ -82,6 +83,7 @@ class FakeRelays:
 class FakeAgent:
     relays: FakeRelays
     readers: list[str]
+    owners: list[str] = field(default_factory=list)
     key: PrivateKey = field(default_factory=PrivateKey)
     answers_wakes: bool = True
 
@@ -100,6 +102,7 @@ class FakeAgent:
     def publish(self, content: dict[str, Any], *, part: tuple[int, int] = (1, 1),
                 wakes: tuple[str, ...] = (), created_at: int | None = None,
                 version: str = "1") -> None:
+        content = {"owners": self.owners, **content}
         tags = [["v", version], ["part", str(part[0]), str(part[1])], *(["wake", w] for w in wakes)]
         inner = giftwrap.rumor(SNAPSHOT_KIND, json.dumps(content), tags, self.hex, created_at)
         for reader in self.readers:

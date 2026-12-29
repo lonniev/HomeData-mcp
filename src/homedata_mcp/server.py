@@ -35,7 +35,7 @@ from tollbooth.tool_identity import (
 
 from homedata_mcp import __version__
 from homedata_mcp.config import get_settings
-from homedata_mcp.reader import HomeReader, NoRelays
+from homedata_mcp.reader import HomeReader
 from homedata_mcp.relays import NostrRelays
 from homedata_mcp.spec import HISTORY_SECONDS, Snapshot, device_summary, in_room
 
@@ -60,10 +60,12 @@ mcp = FastMCP(
         "into the house and never controls a device.\n\n"
         "## Tools\n"
         "homedata_reader_identity (free) names this reader's npub, which the "
-        "app must allowlist, and the home it reads. homedata_latest_snapshot "
-        "returns the newest snapshot; homedata_list_devices lists devices, "
-        "optionally in one room; homedata_live_snapshot asks the app to "
-        "publish now and returns that snapshot. History is what the relays "
+        "app must allowlist. The metered tools take the home's agent_npub: "
+        "homedata_latest_snapshot returns the newest snapshot; "
+        "homedata_list_devices lists devices, optionally in one room; "
+        "homedata_live_snapshot asks the app to publish now and returns that "
+        "snapshot. Each serves only the npubs the app lists as the home's "
+        "owners. History is what the relays "
         "still hold: up to 5 days. A call that finds nothing costs nothing.\n\n"
         f"The event format: {SPEC_URL}\n\n"
         "Every tool that takes an npub needs your connection to prove it: "
@@ -159,33 +161,37 @@ tool = register_standard_tools(
 MAX_WITHIN_HOURS = HISTORY_SECONDS / 3600
 #: Longest a live snapshot waits for the app to answer.
 MAX_WAIT_SECONDS = 60
+#: Newest wraps read to learn a home's current owners before waking it.
+OWNER_CHECK_WRAPS = 10
+NOT_RUNNING = "is the HomeData app running and is this reader on its allowlist?"
 
 
-def _agent_npub() -> str:
-    npub = (get_settings().homedata_agent_npub or "").strip()
-    if not npub:
-        raise ValueError("HOMEDATA_AGENT_NPUB is not set; this operator reads no home yet")
-    return npub
-
-
-def reader() -> HomeReader:
-    """A reader for the configured home, keyed by this operator's nsec."""
+def reader(agent_npub: str) -> HomeReader:
+    """A reader for one home, keyed by this operator's nsec."""
     nsec_hex = runtime._get_nsec_hex()
     if not nsec_hex:
         raise ValueError("operator nsec is not available; cannot open snapshots")
-    return HomeReader(agent_hex=npub_to_hex(_agent_npub()), reader_private_hex=nsec_hex,
+    return HomeReader(agent_hex=npub_to_hex(agent_npub.strip()), reader_private_hex=nsec_hex,
                       io=NostrRelays(get_settings().tollbooth_nostr_relays))
 
 
-async def _latest(within_hours: float) -> Snapshot:
-    """The newest snapshot, or ValueError, which refunds the call."""
+def _for_owner(snaps: list[Snapshot], npub: str) -> Snapshot:
+    """The newest snapshot, when the caller is one of its owners; else ValueError, which refunds.
+
+    The owners come from the newest snapshot, so removing an owner in the
+    app also stops that npub reading the older ones.
+    """
+    if not snaps:
+        raise ValueError(f"no snapshot from this home in that time; {NOT_RUNNING}")
+    if npub_to_hex(npub) not in snaps[0].owners:
+        raise ValueError("this npub is not an owner of that home; add it to the owners in the HomeData app")
+    return snaps[0]
+
+
+async def _latest(agent_npub: str, within_hours: float, npub: str) -> Snapshot:
     if not 0 < within_hours <= MAX_WITHIN_HOURS:
         raise ValueError(f"within_hours must be more than 0 and at most {MAX_WITHIN_HOURS:g}")
-    snap = await reader().latest(within_hours * 3600)
-    if snap is None:
-        raise ValueError(f"no snapshot in the last {within_hours:g} hour(s); "
-                         "is the HomeData app running and is this reader on its allowlist?")
-    return snap
+    return _for_owner(await reader(agent_npub).recent(within_hours * 3600), npub)
 
 
 # ---------------------------------------------------------------------------
@@ -194,73 +200,84 @@ async def _latest(within_hours: float) -> Snapshot:
 
 
 @tool
-async def reader_identity() -> dict[str, Any]:
-    """Name this reader's npub, which the HomeData app must allowlist, and
-    the home it reads: the agent's npub and the relays its NIP-65 list names.
+async def reader_identity(agent_npub: str = "") -> dict[str, Any]:
+    """Name this reader's npub, which the HomeData app must allowlist.
 
-    Free. ``agent_relays`` is empty, with a reason, when the agent's
-    relay list cannot be found.
+    Free. Given a home's ``agent_npub``, also lists the relays its NIP-65
+    list names; ``agent_relays`` is empty, with a reason, when that list
+    cannot be found.
+
+    Args:
+        agent_npub: The npub the HomeData app shows for its install.
     """
     out: dict[str, Any] = {"reader_npub": runtime.operator_npub(), "spec": SPEC_URL}
-    try:
-        out["agent_npub"] = _agent_npub()
-        out["agent_relays"] = await reader().relays()
-    except (ValueError, NoRelays) as exc:
-        out["agent_relays"] = []
-        out["note"] = str(exc)
+    if agent_npub.strip():
+        try:
+            out["agent_relays"] = await reader(agent_npub).relays()
+        except ValueError as exc:  # NoRelays, or an npub that does not decode
+            out["agent_relays"] = []
+            out["note"] = str(exc)
     return out
 
 
 # ---------------------------------------------------------------------------
-# Metered tools
+# Metered tools — each serves only the home's owners, as its snapshots name them
 # ---------------------------------------------------------------------------
 
 
 @tool
 @runtime.paid_tool(LATEST_SNAPSHOT_UUID)
-async def latest_snapshot(within_hours: float = 1, npub: PatronNpub = "") -> dict[str, Any]:
+async def latest_snapshot(agent_npub: str, within_hours: float = 1, npub: PatronNpub = "") -> dict[str, Any]:
     """The newest whole-home snapshot: every device with its readings.
 
     Readings are HomeKit characteristics as the app saw them; each has a
     HAP ``characteristic_type``, a value, a unit and an ``observed_at``.
-    Nothing found costs nothing.
+    Only the home's owners are served. Nothing found, or a caller who is not
+    an owner, costs nothing.
 
     Args:
+        agent_npub: The npub the HomeData app shows for its install.
         within_hours: How far back to look, up to 120 (5 days).
     """
-    return (await _latest(within_hours)).as_dict()
+    return (await _latest(agent_npub, within_hours, npub)).as_dict()
 
 
 @tool
 @runtime.paid_tool(LIST_DEVICES_UUID)
-async def list_devices(room: str = "", within_hours: float = 1, npub: PatronNpub = "") -> dict[str, Any]:
+async def list_devices(agent_npub: str, room: str = "", within_hours: float = 1,
+                       npub: PatronNpub = "") -> dict[str, Any]:
     """The home's devices from the newest snapshot, without their readings:
-    room, model, whether each is reachable, and its battery.
+    room, model, whether each is reachable, and its battery. Owners only.
 
     Args:
+        agent_npub: The npub the HomeData app shows for its install.
         room: Only devices in this room (any case). Omit for all.
         within_hours: How far back to look for a snapshot, up to 120.
     """
-    snap = await _latest(within_hours)
+    snap = await _latest(agent_npub, within_hours, npub)
     return {"snapshot_id": snap.snapshot_id, "taken_at": snap.taken_at, "home": snap.home,
             "devices": [device_summary(d) for d in in_room(snap.devices, room)]}
 
 
 @tool
 @runtime.paid_tool(LIVE_SNAPSHOT_UUID)
-async def live_snapshot(wait_seconds: int = 30, npub: PatronNpub = "") -> dict[str, Any]:
+async def live_snapshot(agent_npub: str, wait_seconds: int = 30, npub: PatronNpub = "") -> dict[str, Any]:
     """Ask the HomeData app to read every accessory now, and return that
-    snapshot. An app that does not answer in time costs nothing.
+    snapshot. Owners only: the newest snapshot must name the caller before
+    the app is woken. An app that does not answer in time costs nothing.
 
     Args:
+        agent_npub: The npub the HomeData app shows for its install.
         wait_seconds: How long to wait for the answer, up to 60.
     """
     if not 0 < wait_seconds <= MAX_WAIT_SECONDS:
         raise ValueError(f"wait_seconds must be more than 0 and at most {MAX_WAIT_SECONDS}")
-    snap = await reader().wake(wait_seconds)
+    home = reader(agent_npub)
+    _for_owner(await home.recent(HISTORY_SECONDS, limit=OWNER_CHECK_WRAPS), npub)
+    snap = await home.wake(wait_seconds)
     if snap is None:
-        raise ValueError("the HomeData app did not answer; is it running and is this reader on its allowlist?")
-    return snap.as_dict()
+        raise ValueError(f"the HomeData app did not answer; {NOT_RUNNING}")
+    return _for_owner([snap], npub).as_dict()
 
 
 def main() -> None:

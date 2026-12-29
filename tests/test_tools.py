@@ -2,30 +2,35 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastmcp import Client
 from pynostr.key import PrivateKey
 
-from homedata_mcp import config, server
+from homedata_mcp import server
 from homedata_mcp.reader import HomeReader
-from tests.helpers import FakeAgent, FakeRelays, example
+from tests.helpers import AGENT_RELAYS, FakeAgent, FakeRelays, example, iso
 
-NPUB = "npub1caller"
+OWNER, STRANGER = PrivateKey(), PrivateKey()
+OWNER_NPUB, STRANGER_NPUB = OWNER.public_key.bech32(), STRANGER.public_key.bech32()
 
 
 @pytest.fixture
 def home(monkeypatch):
-    """An operator key, an agent that allowlists it, and the server wired to both."""
+    """An operator key, an agent that allowlists it and names OWNER, and the server wired to both."""
     operator = PrivateKey()
     relays = FakeRelays()
-    agent = FakeAgent(relays, readers=[operator.public_key.hex()])
+    agent = FakeAgent(relays, readers=[operator.public_key.hex()], owners=[OWNER.public_key.hex()])
 
     async def no_sleep(_: float) -> None:
         return None
 
-    monkeypatch.setattr(config, "_settings", config.Settings(homedata_agent_npub=agent.npub))
-    monkeypatch.setattr(server, "reader", lambda: HomeReader(
-        agent_hex=agent.hex, reader_private_hex=operator.hex(), io=relays, sleep=no_sleep))
+    def reader(agent_npub: str) -> HomeReader:
+        assert agent_npub == agent.npub
+        return HomeReader(agent_hex=agent.hex, reader_private_hex=operator.hex(), io=relays, sleep=no_sleep)
+
+    monkeypatch.setattr(server, "reader", reader)
     monkeypatch.setattr(server.runtime, "operator_npub", lambda: operator.public_key.bech32())
     return agent
 
@@ -58,6 +63,10 @@ async def _call(name: str, **args):
         return (await client.call_tool(f"homedata_{name}", args, raise_on_error=False)).structured_content
 
 
+def _wakes(agent: FakeAgent) -> list[dict]:
+    return [e for e in agent.relays.held.get(AGENT_RELAYS[0], []) if ["p", agent.hex] in e["tags"]]
+
+
 def test_reads_are_metered_and_the_identity_is_free():
     categories = {ti.capability: ti.category for ti in server.TOOL_REGISTRY.values()}
     assert categories == {"reader_identity": "free", "latest_snapshot": "read",
@@ -65,51 +74,81 @@ def test_reads_are_metered_and_the_identity_is_free():
 
 
 async def test_reader_identity_names_the_npub_to_allowlist(home):
-    out = await _call("reader_identity")
+    out = await _call("reader_identity", agent_npub=home.npub)
     assert out["reader_npub"] == server.runtime.operator_npub()
-    assert out["agent_npub"] == home.npub
-    assert out["agent_relays"] == ["wss://relay-a.example", "wss://relay-b.example"]
+    assert out["agent_relays"] == AGENT_RELAYS
 
 
-async def test_reader_identity_without_a_home_says_so(monkeypatch, home):
-    monkeypatch.setattr(config, "_settings", config.Settings())
+async def test_reader_identity_without_a_home_names_only_the_reader(home):
     out = await _call("reader_identity")
-    assert out["agent_relays"] == [] and "HOMEDATA_AGENT_NPUB" in out["note"]
+    assert set(out) == {"reader_npub", "spec"}
 
 
-async def test_latest_snapshot_returns_the_whole_home(home, ledger):
+async def test_an_owner_gets_the_whole_home(home, ledger):
     home.publish(example("s1"))
-    out = await _call("latest_snapshot", npub=NPUB)
+    out = await _call("latest_snapshot", agent_npub=home.npub, npub=OWNER_NPUB)
     assert out["snapshot_id"] == "s1" and out["complete"] is True
     assert len(out["devices"]) == 2 and out["devices"][0]["readings"]
     assert ledger["refunds"] == []
 
 
+async def test_a_non_owner_is_refused_and_refunded(home, ledger):
+    home.publish(example("s1"))
+    out = await _call("latest_snapshot", agent_npub=home.npub, npub=STRANGER_NPUB)
+    assert out["success"] is False and "not an owner" in out["error"]
+    assert ledger["refunds"] == [server.LATEST_SNAPSHOT_UUID]
+
+
+async def test_owners_are_the_newest_snapshots(home, ledger):
+    now = int(time.time())
+    home.publish(example("s1", iso(now - 60)), created_at=now - 60)
+    home.owners = [STRANGER.public_key.hex()]
+    home.publish(example("s2", iso(now)), created_at=now)
+    out = await _call("latest_snapshot", agent_npub=home.npub, npub=OWNER_NPUB)
+    assert out["success"] is False and "not an owner" in out["error"]
+
+
 async def test_nothing_found_costs_nothing(home, ledger):
-    out = await _call("latest_snapshot", npub=NPUB)
+    out = await _call("latest_snapshot", agent_npub=home.npub, npub=OWNER_NPUB)
     assert out["success"] is False and "no snapshot" in out["error"]
     assert ledger["refunds"] == [server.LATEST_SNAPSHOT_UUID]
 
 
 async def test_a_look_back_past_five_days_is_refused_and_refunded(home, ledger):
-    out = await _call("latest_snapshot", within_hours=121, npub=NPUB)
+    out = await _call("latest_snapshot", agent_npub=home.npub, within_hours=121, npub=OWNER_NPUB)
     assert out["success"] is False and ledger["refunds"] == [server.LATEST_SNAPSHOT_UUID]
 
 
 async def test_list_devices_filters_by_room_and_drops_readings(home, ledger):
     home.publish(example("s1"))
-    out = await _call("list_devices", room="barn", npub=NPUB)
+    out = await _call("list_devices", agent_npub=home.npub, room="barn", npub=OWNER_NPUB)
     assert [d["accessory"] for d in out["devices"]] == ["Barn Door"]
     assert "readings" not in out["devices"][0]
 
 
-async def test_live_snapshot_wakes_the_agent(home, ledger):
-    out = await _call("live_snapshot", wait_seconds=5, npub=NPUB)
-    assert out["complete"] is True and ledger["refunds"] == []
+async def test_list_devices_refuses_a_non_owner(home, ledger):
+    home.publish(example("s1"))
+    out = await _call("list_devices", agent_npub=home.npub, npub=STRANGER_NPUB)
+    assert out["success"] is False and ledger["refunds"] == [server.LIST_DEVICES_UUID]
+
+
+async def test_live_snapshot_wakes_the_agent_for_an_owner(home, ledger):
+    home.publish(example("periodic"))
+    out = await _call("live_snapshot", agent_npub=home.npub, wait_seconds=5, npub=OWNER_NPUB)
+    assert out["complete"] is True and out["snapshot_id"] != "periodic"
+    assert ledger["refunds"] == [] and len(_wakes(home)) == 1
+
+
+async def test_a_non_owner_never_wakes_the_agent(home, ledger):
+    home.publish(example("periodic"))
+    out = await _call("live_snapshot", agent_npub=home.npub, wait_seconds=5, npub=STRANGER_NPUB)
+    assert out["success"] is False and "not an owner" in out["error"]
+    assert _wakes(home) == [] and ledger["refunds"] == [server.LIVE_SNAPSHOT_UUID]
 
 
 async def test_an_agent_that_never_answers_costs_nothing(home, ledger):
+    home.publish(example("periodic"))
     home.answers_wakes = False
-    out = await _call("live_snapshot", wait_seconds=1, npub=NPUB)
+    out = await _call("live_snapshot", agent_npub=home.npub, wait_seconds=1, npub=OWNER_NPUB)
     assert out["success"] is False and "did not answer" in out["error"]
     assert ledger["refunds"] == [server.LIVE_SNAPSHOT_UUID]

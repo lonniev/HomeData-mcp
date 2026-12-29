@@ -15,7 +15,6 @@ from typing import Any, Protocol
 
 from homedata_mcp import giftwrap
 from homedata_mcp.spec import (
-    BACKDATE_SECONDS,
     SNAPSHOT_KIND,
     SPEC_VERSION,
     WAKE_KIND,
@@ -65,15 +64,20 @@ class HomeReader:
         return list(dict.fromkeys(urls))
 
     async def snapshots(self, since: float, relays: list[str],
-                        opened: dict[str, dict[str, Any] | None] | None = None) -> list[Snapshot]:
+                        opened: dict[str, dict[str, Any] | None] | None = None,
+                        limit: int | None = None) -> list[Snapshot]:
         """Snapshots taken since ``since``, newest first.
 
+        The agent's wraps carry their real ``created_at``, so ``since`` and
+        ``limit`` (the newest wraps only) go to the relays as they are.
         ``opened`` caches each wrap's rumor (or None) by wrap id, so asking
         again in the same call does not open a wrap twice.
         """
         opened = {} if opened is None else opened
-        wraps = await self.io.query(relays, {"kinds": [giftwrap.WRAP_KIND], "#p": [self.reader_hex],
-                                             "since": int(since - BACKDATE_SECONDS)})
+        query: dict[str, Any] = {"kinds": [giftwrap.WRAP_KIND], "#p": [self.reader_hex], "since": int(since)}
+        if limit is not None:
+            query["limit"] = limit
+        wraps = await self.io.query(relays, query)
         for event in wraps:
             key = str(event.get("id"))
             if key in opened:
@@ -85,9 +89,9 @@ class HomeReader:
         return assemble([r for r in opened.values()
                          if r and r["kind"] == SNAPSHOT_KIND and r["created_at"] >= since])
 
-    async def latest(self, within_seconds: float) -> Snapshot | None:
-        found = await self.snapshots(time.time() - within_seconds, await self.relays())
-        return found[0] if found else None
+    async def recent(self, within_seconds: float, limit: int | None = None) -> list[Snapshot]:
+        """Snapshots from the last ``within_seconds``, newest first."""
+        return await self.snapshots(time.time() - within_seconds, await self.relays(), limit=limit)
 
     async def wake(self, timeout: float) -> Snapshot | None:
         """Ask the agent to publish now; the snapshot that answers, or None."""

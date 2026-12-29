@@ -54,6 +54,15 @@ def test_what_is_not_a_v1_snapshot_is_skipped():
     assert assemble(junk) == []
 
 
+def test_owners_come_from_the_content_in_lower_case():
+    [snap] = assemble([_rumor(example() | {"owners": ["AB" * 32, 7, "cd" * 32]})])
+    assert snap.owners == {"ab" * 32, "cd" * 32}
+    [none] = assemble([_rumor(example() | {"owners": "ab" * 32})])
+    assert none.owners == frozenset()
+    [absent] = assemble([_rumor(EXAMPLE)])
+    assert absent.owners == frozenset()
+
+
 def test_room_filter_is_any_case_and_blank_means_all():
     devices = EXAMPLE["devices"]
     assert [d["accessory"] for d in in_room(devices, "  barn ")] == ["Barn Door"]

@@ -20,5 +20,7 @@
 # occupancy and lock state included. Review with that in mind:
 # - giftwrap.unwrap, which must refuse any seal not signed by the configured agent;
 #   loosening it lets anyone who knows this reader's npub feed it a home;
+# - server._for_owner, the gate that serves a snapshot only to the npubs its owners name,
+#   and the owner check live_snapshot makes before it wakes a home;
 # - spec.assemble, the untrusted-input check on everything the relays return;
 # - no snapshot tables: history lives on the relays and expires there.

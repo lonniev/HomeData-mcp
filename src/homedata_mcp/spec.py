@@ -20,9 +20,6 @@ SNAPSHOT_KIND = 4360
 WAKE_KIND = 4361
 SPEC_VERSION = 1
 
-#: NIP-59 lets a wrap's ``created_at`` run up to two days early, so a
-#: relay query starts this much before the time actually wanted.
-BACKDATE_SECONDS = 2 * 24 * 60 * 60
 #: The agent's wraps expire five days after the snapshot.
 HISTORY_SECONDS = 5 * 24 * 60 * 60
 #: A wake older than this is dropped by the agent.
@@ -38,6 +35,8 @@ class Snapshot:
     home: str
     agent: dict[str, Any]
     parts_of: int
+    #: Hex pubkeys the agent names as the home's owners; only they are served.
+    owners: frozenset[str] = frozenset()
     parts: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
     wakes: set[str] = field(default_factory=set)
 
@@ -67,6 +66,13 @@ def _tag(tags: list[Any], name: str) -> list[Any] | None:
 
 def _time(value: str) -> datetime:
     return datetime.fromisoformat(value)
+
+
+def _owners(content: dict[str, Any]) -> frozenset[str]:
+    owners = content.get("owners")
+    if not isinstance(owners, list):
+        return frozenset()
+    return frozenset(o.lower() for o in owners if isinstance(o, str))
 
 
 def _part(rumor: dict[str, Any]) -> tuple[dict[str, Any], int, int, set[str]] | None:
@@ -105,6 +111,7 @@ def assemble(rumors: list[dict[str, Any]]) -> list[Snapshot]:
             home=str(content.get("home", "")),
             agent=content.get("agent") if isinstance(content.get("agent"), dict) else {},
             parts_of=of,
+            owners=_owners(content),
         ))
         snap.parts[n] = [d for d in content["devices"] if isinstance(d, dict)]
         snap.wakes |= wakes
