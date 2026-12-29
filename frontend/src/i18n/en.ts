@@ -92,6 +92,11 @@ export const en = {
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "Credits pay for Home and History reads. Status is free.",
   "wallet.loading": "Reading the wallet…",
+  "tiles.porchLight": "Porch light",
+  "tiles.lockedDoor": "Locked door",
+  "tiles.closedWindows": "Closed windows",
+  "tiles.watchfulEye": "Watchful eye",
+  "tiles.sentinel": "Sentinel",
   "profile.language": "Language",
 } as const;
 

@@ -3,6 +3,7 @@
 import { Wallet, useBalance } from "@tollbooth-dpyc/web/react";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import { useT } from "../i18n/index.ts";
+import { decorateTile, decorateTranche } from "../lib/tiles.tsx";
 
 export default function Credits() {
   const t = useT();
@@ -17,7 +18,7 @@ export default function Credits() {
   return (
     <div className="page grid gap-3">
       <p className="muted text-sm">{t("wallet.lead")}</p>
-      <Wallet />
+      <Wallet decorateTile={decorateTile} decorateTranche={decorateTranche} />
     </div>
   );
 }

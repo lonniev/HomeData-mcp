@@ -88,6 +88,11 @@ const words: Translation = {
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "Les crédits paient les lectures Maison et Historique. L'état est gratuit.",
   "wallet.loading": "Lecture du portefeuille…",
+  "tiles.porchLight": "Lampe porche",
+  "tiles.lockedDoor": "Porte close",
+  "tiles.closedWindows": "Fenêtres closes",
+  "tiles.watchfulEye": "Œil vigilant",
+  "tiles.sentinel": "Sentinelle",
   "profile.language": "Langue",
 };
 
