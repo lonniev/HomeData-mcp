@@ -28,6 +28,15 @@ operator:
 The owners come from the newest snapshot, so removing an owner in the app
 also stops that npub reading older snapshots.
 
+`my_homes` finds a patron's homes by opening the wraps addressed to this
+reader (the last 5 days, at most 3,000 wraps, on the bootstrap relays and
+the HomeData app's default relays, then each found agent's own NIP-65
+relays) and keeping those whose newest snapshot names the caller. Saved
+homes live in the wheel's property store, keyed by patron npub. A saved
+home the caller does not own is listed without its name or device count.
+A peer MCP such as FolioSteward can call `my_homes` for a steward npub
+the same way: the answer is the homes that npub owns.
+
 For live data it first checks that the caller owns the home, then
 gift-wraps a kind 4361 wake to the agent and waits, up to 60 seconds, for
 the snapshot that names that wake. A caller who is not an owner never wakes
@@ -42,6 +51,10 @@ tables.
 | Tool | Price | What it does |
 |---|---|---|
 | `homedata_reader_identity` | free | The npub to allowlist in the app; given `agent_npub`, the home's relays |
+| `homedata_my_homes` | free | The caller's homes: discovered when a recent snapshot names them as an owner, plus homes they saved. Paginated |
+| `homedata_add_home` | free | Save a home by agent npub or NIP-05. Saving never grants a read |
+| `homedata_rename_home` | free | Set the short label for one of the caller's homes |
+| `homedata_remove_home` | free | Drop a saved home. A home whose snapshots still name the caller still appears |
 | `homedata_agent_status` | free | Whether the agent is publishing: snapshot times, typical gap, the relays holding the newest. No readings, devices or owners |
 | `homedata_latest_snapshot` | metered | The newest snapshot: every device with its readings |
 | `homedata_list_devices` | metered | Devices without readings, optionally in one room |
@@ -89,8 +102,10 @@ The tests run an in-process agent and relays that follow SPEC.md and use the
 spec's own example snapshot.
 
 The site in `frontend/` (Vite, React and `@tollbooth-dpyc/web`) is
-homedata.tollbooth-dpyc.com: a free Status page for any agent, and Home,
-History, Prices, Credits and Profile for the home's owners.
+homedata.tollbooth-dpyc.com: a free Status page, and Home, History, Homes,
+Prices, Credits and Profile for a signed-in owner. The header switches
+among the homes `my_homes` returns. A signed-in owner with no homes is
+shown how to install the HomeData app and which reader npub to allowlist.
 
 ```sh
 cd frontend

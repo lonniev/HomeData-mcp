@@ -1,0 +1,368 @@
+"""A patron's homes: discovered from snapshots, plus bookmarks they saved.
+
+The reader already receives every home's gift wraps. Discovery opens those
+wraps, groups them by the agent that sealed them, and keeps a home only when
+its newest snapshot names the caller as an owner. A saved bookmark never
+grants a read: owners still come from the snapshot.
+
+Bookmarks live in the wheel's property store (``actor_properties``), keyed
+by patron npub. The declared patron properties cannot hold an npub list
+(text is 200 characters; a list item is 40), so this module writes one
+JSON row of its own through ``PropertyStore``.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+from pynostr.key import PublicKey  # type: ignore[import-untyped]
+from tollbooth.runtime import resolve_npub
+
+from homedata_mcp import giftwrap
+from homedata_mcp.reader import HomeReader, NoRelays, RelayIO
+from homedata_mcp.spec import HISTORY_SECONDS, SNAPSHOT_KIND, Snapshot, assemble, epoch, typical_gap
+
+#: Property-store row for one patron's saved homes. Not a declared patron
+#: property: ``get_my_properties`` will not list it.
+HOMES_PROPERTY = "homedata_homes"
+
+#: Relays the HomeData app publishes to until its owner changes them. Discovery
+#: asks these as well as the bootstrap set, so a home on the app defaults is
+#: found even when those defaults are not the operator's bootstrap relays.
+APP_DEFAULT_RELAYS = (
+    "wss://relay.tollbooth-dpyc.org",
+    "wss://relay.primal.net",
+    "wss://offchain.pub",
+)
+
+#: Newest wraps opened in one discovery scan.
+WRAP_SCAN_LIMIT = 3000
+#: How long a process trusts a discovery scan.
+SCAN_CACHE_TTL = 60.0
+#: Saved homes one patron may keep.
+MAX_SAVED = 50
+#: A saved label, in characters.
+MAX_LABEL = 80
+PAGE_DEFAULT = 20
+PAGE_MAX = 50
+PROFILE_KIND = 0
+DEFAULT_GAP_SECONDS = 300
+
+_scan_cache: dict[str, tuple[float, dict[str, list[Snapshot]]]] = {}
+
+
+def hex_to_npub(hex_pubkey: str) -> str:
+    return PublicKey(bytes.fromhex(hex_pubkey)).bech32()
+
+
+def publishing(now: float, newest: int | None, gap: int | None) -> str:
+    """``live``, ``late`` or ``silent``, as the Status page's pulse."""
+    if newest is None:
+        return "silent"
+    interval = gap if gap and gap > 0 else DEFAULT_GAP_SECONDS
+    age = now - newest
+    if age <= 2 * interval + 60:
+        return "live"
+    if age <= 6 * interval:
+        return "late"
+    return "silent"
+
+
+def page_of(rows: list[dict[str, Any]], limit: int, offset: int) -> dict[str, Any]:
+    size = max(1, min(int(limit), PAGE_MAX))
+    skip = max(0, int(offset))
+    return {"total": len(rows), "limit": size, "offset": skip, "homes": rows[skip:skip + size]}
+
+
+def clean_label(label: str) -> str:
+    text = label.strip()
+    if len(text) > MAX_LABEL:
+        raise ValueError(f"a label is at most {MAX_LABEL} characters")
+    if any(ord(c) < 32 for c in text):
+        raise ValueError("a label cannot contain control characters")
+    return text
+
+
+def resolve_agent(agent: str) -> str:
+    """An agent npub, from an npub or a NIP-05 address."""
+    return resolve_npub(agent.strip())
+
+
+def _saved_rows(raw: Any) -> list[dict[str, str]]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        npub = item.get("agent_npub")
+        if not isinstance(npub, str):
+            continue
+        try:
+            npub = resolve_npub(npub)
+        except ValueError:
+            continue
+        if npub in seen:
+            continue
+        seen.add(npub)
+        label = item.get("label")
+        out.append({"agent_npub": npub, "label": label.strip() if isinstance(label, str) else ""})
+    return out[:MAX_SAVED]
+
+
+class MemoryHomes:
+    """In-process bookmarks, for tests."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, list[dict[str, str]]] = {}
+
+    async def load(self, npub: str) -> list[dict[str, str]]:
+        return [dict(r) for r in self.rows.get(npub, [])]
+
+    async def save(self, npub: str, homes: list[dict[str, str]]) -> None:
+        self.rows[npub] = [dict(r) for r in homes]
+
+
+class PropertyHomes:
+    """Bookmarks in the wheel's property store."""
+
+    def __init__(self, runtime: Any) -> None:
+        self.runtime = runtime
+
+    async def load(self, npub: str) -> list[dict[str, str]]:
+        stored = await (await self.runtime.property_store()).values(npub)
+        raw = stored.get(HOMES_PROPERTY, ([], ""))[0]
+        return _saved_rows(raw)
+
+    async def save(self, npub: str, homes: list[dict[str, str]]) -> None:
+        store = await self.runtime.property_store()
+        if homes:
+            await store.set(npub, HOMES_PROPERTY, homes)
+        else:
+            await store.clear(npub, HOMES_PROPERTY)
+
+
+async def discovery_relays(io: RelayIO) -> list[str]:
+    """Where to look for wraps before any agent is known."""
+    found = list(await io.bootstrap())
+    for url in APP_DEFAULT_RELAYS:
+        if url not in found:
+            found.append(url)
+    return found
+
+
+def _open_scan(wraps: list[dict[str, Any]], reader_private_hex: str,
+               since: float) -> dict[str, list[dict[str, Any]]]:
+    rumors: dict[str, list[dict[str, Any]]] = {}
+    for event in wraps:
+        try:
+            author, rumor = giftwrap.unwrap_any(event, reader_private_hex)
+        except giftwrap.Unreadable:
+            continue
+        if rumor.get("kind") != SNAPSHOT_KIND or rumor.get("created_at", 0) < since:
+            continue
+        rumors.setdefault(author, []).append(rumor)
+    return rumors
+
+
+async def scan_snapshots(io: RelayIO, reader_private_hex: str, *,
+                         within_seconds: float = HISTORY_SECONDS,
+                         wrap_limit: int = WRAP_SCAN_LIMIT,
+                         cached: bool = True) -> dict[str, list[Snapshot]]:
+    """Snapshots addressed here, grouped by the agent that sealed them.
+
+    First pass: wraps on the discovery relays. Second pass: each agent found
+    there is asked on its own NIP-65 relays, so a home whose wraps landed
+    only on those relays is filled in once one wrap was seen.
+    """
+    reader_hex = giftwrap.public_hex(reader_private_hex)
+    cache_key = f"{reader_hex}:{int(within_seconds)}:{wrap_limit}"
+    now = time.monotonic()
+    if cached and (hit := _scan_cache.get(cache_key)) and now - hit[0] < SCAN_CACHE_TTL:
+        return hit[1]
+
+    since = time.time() - within_seconds
+    relays = await discovery_relays(io)
+    query: dict[str, Any] = {"kinds": [giftwrap.WRAP_KIND], "#p": [reader_hex],
+                             "since": int(since), "limit": wrap_limit}
+    rumors = _open_scan(await io.query(relays, query), reader_private_hex, since)
+
+    extra: list[str] = []
+    for agent_hex in rumors:
+        try:
+            home = HomeReader(agent_hex=agent_hex, reader_private_hex=reader_private_hex, io=io)
+            for url in await home.relays():
+                if url not in relays and url not in extra:
+                    extra.append(url)
+        except (NoRelays, ValueError):
+            continue
+    if extra:
+        more = _open_scan(await io.query(extra, query), reader_private_hex, since)
+        for author, items in more.items():
+            rumors.setdefault(author, []).extend(items)
+
+    snaps = {author: assemble(items) for author, items in rumors.items()}
+    snaps = {author: found for author, found in snaps.items() if found}
+    _scan_cache[cache_key] = (now, snaps)
+    return snaps
+
+
+def forget_scan_cache() -> None:
+    _scan_cache.clear()
+
+
+async def agent_nip05(io: RelayIO, agent_hex: str) -> str:
+    """The NIP-05 the agent's newest signed kind 0 publishes, or empty."""
+    found = await io.query(await io.bootstrap(), {"kinds": [PROFILE_KIND], "authors": [agent_hex]})
+    signed = [e for e in found if e.get("kind") == PROFILE_KIND
+              and e.get("pubkey") == agent_hex and giftwrap.signed(e)]
+    if not signed:
+        return ""
+    newest = max(signed, key=lambda e: e["created_at"])
+    try:
+        profile = json.loads(newest.get("content") or "")
+    except (TypeError, ValueError):
+        return ""
+    nip05 = profile.get("nip05") if isinstance(profile, dict) else None
+    return nip05.strip() if isinstance(nip05, str) else ""
+
+
+def _owned_newest(snaps: list[Snapshot], owner_hex: str) -> Snapshot | None:
+    if snaps and owner_hex in snaps[0].owners:
+        return snaps[0]
+    return None
+
+
+async def _home_from_agent(io: RelayIO, reader_private_hex: str, agent_npub: str,
+                           owner_hex: str) -> tuple[list[Snapshot], Snapshot | None]:
+    """Snapshots of one named agent, and the newest when the caller owns it."""
+    try:
+        snaps = await HomeReader(agent_hex=giftwrap_hex(agent_npub),
+                                 reader_private_hex=reader_private_hex, io=io).recent(HISTORY_SECONDS)
+    except (NoRelays, ValueError):
+        return [], None
+    return snaps, _owned_newest(snaps, owner_hex)
+
+
+def giftwrap_hex(agent_npub: str) -> str:
+    from tollbooth.npub import npub_to_hex
+    return npub_to_hex(agent_npub)
+
+
+async def describe_home(*, io: RelayIO, agent_hex: str, snaps: list[Snapshot],
+                        owned: Snapshot | None, label: str, registered: bool,
+                        now: float) -> dict[str, Any]:
+    times = [epoch(s.taken_at) for s in snaps]
+    newest = times[0] if times else None
+    gap = typical_gap(times)
+    nip05 = await agent_nip05(io, agent_hex)
+    home_name = owned.home if owned else ""
+    short = label or home_name or (nip05.split("@")[0] if nip05 else hex_to_npub(agent_hex)[:12])
+    out: dict[str, Any] = {
+        "agent_npub": hex_to_npub(agent_hex),
+        "label": short,
+        "home": home_name,
+        "nip05": nip05,
+        "last_snapshot_at": owned.taken_at if owned else (snaps[0].taken_at if snaps else None),
+        "device_count": len(owned.devices) if owned else None,
+        "publishing": publishing(now, newest, gap),
+        "owned": owned is not None,
+        "registered": registered,
+    }
+    if not owned:
+        # A bookmark the caller does not own: no home name, no device count,
+        # and last_snapshot_at only as a publishing time (same as agent_status).
+        out["home"] = ""
+        out["device_count"] = None
+        if snaps:
+            out["last_snapshot_at"] = snaps[0].taken_at
+        else:
+            out["last_snapshot_at"] = None
+    return out
+
+
+async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: str,
+                     owner_hex: str, limit: int = PAGE_DEFAULT, offset: int = 0,
+                     now: float | None = None) -> dict[str, Any]:
+    """Owned homes from discovery, merged with this patron's bookmarks."""
+    now = time.time() if now is None else now
+    discovered = await scan_snapshots(io, reader_private_hex)
+    saved = await store.load(npub)
+    saved_by = {row["agent_npub"]: row for row in saved}
+
+    rows: dict[str, dict[str, Any]] = {}
+    for agent_hex, snaps in discovered.items():
+        owned = _owned_newest(snaps, owner_hex)
+        if owned is None:
+            continue
+        agent_npub = hex_to_npub(agent_hex)
+        bookmark = saved_by.get(agent_npub)
+        rows[agent_npub] = await describe_home(
+            io=io, agent_hex=agent_hex, snaps=snaps, owned=owned,
+            label=(bookmark or {}).get("label", ""), registered=bookmark is not None, now=now)
+
+    for bookmark in saved:
+        agent_npub = bookmark["agent_npub"]
+        if agent_npub in rows:
+            continue
+        snaps, owned = await _home_from_agent(io, reader_private_hex, agent_npub, owner_hex)
+        agent_hex = giftwrap_hex(agent_npub)
+        rows[agent_npub] = await describe_home(
+            io=io, agent_hex=agent_hex, snaps=snaps, owned=owned,
+            label=bookmark.get("label", ""), registered=True, now=now)
+
+    ordered = sorted(rows.values(),
+                     key=lambda r: (r["last_snapshot_at"] or "", r["label"]), reverse=True)
+    return page_of(ordered, limit, offset)
+
+
+async def add_home(store: Any, npub: str, agent: str, label: str = "") -> dict[str, Any]:
+    agent_npub = resolve_agent(agent)
+    text = clean_label(label)
+    saved = await store.load(npub)
+    if any(row["agent_npub"] == agent_npub for row in saved):
+        if text:
+            for row in saved:
+                if row["agent_npub"] == agent_npub:
+                    row["label"] = text
+            await store.save(npub, saved)
+        return {"agent_npub": agent_npub, "label": text or next(
+            (r["label"] for r in saved if r["agent_npub"] == agent_npub), ""), "registered": True}
+    if len(saved) >= MAX_SAVED:
+        raise ValueError(f"at most {MAX_SAVED} saved homes")
+    saved.append({"agent_npub": agent_npub, "label": text})
+    await store.save(npub, saved)
+    return {"agent_npub": agent_npub, "label": text, "registered": True}
+
+
+async def remove_home(store: Any, npub: str, agent: str) -> dict[str, Any]:
+    agent_npub = resolve_agent(agent)
+    saved = await store.load(npub)
+    kept = [row for row in saved if row["agent_npub"] != agent_npub]
+    if len(kept) == len(saved):
+        raise ValueError("that home is not in your saved list")
+    await store.save(npub, kept)
+    return {"agent_npub": agent_npub, "registered": False}
+
+
+async def rename_home(store: Any, npub: str, agent: str, label: str) -> dict[str, Any]:
+    """Set a label. A discovered home that was not saved is saved by renaming it."""
+    agent_npub = resolve_agent(agent)
+    text = clean_label(label)
+    if not text:
+        raise ValueError("a label is required")
+    saved = await store.load(npub)
+    for row in saved:
+        if row["agent_npub"] == agent_npub:
+            row["label"] = text
+            await store.save(npub, saved)
+            return {"agent_npub": agent_npub, "label": text, "registered": True}
+    return await add_home(store, npub, agent_npub, text)

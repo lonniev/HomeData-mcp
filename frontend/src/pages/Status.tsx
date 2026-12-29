@@ -1,21 +1,24 @@
 /**
  * Status: free and public. Is the agent publishing, how often, and where?
  * One status call and one relay read per view, and again on Refresh; nothing
- * polls in the background.
+ * polls in the background. Signed-in owners see the selected home; a visitor
+ * names an agent to look up. Nothing is assumed.
  */
 
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChartLine, House } from "lucide-react";
 import { nip05Names } from "@tollbooth-dpyc/web";
-import { InfoTip, RefreshButton, useAppShell, useTimezone } from "@tollbooth-dpyc/web/react";
+import { InfoTip, NpubField, RefreshButton, useAppShell, useTimezone } from "@tollbooth-dpyc/web/react";
 import AgentCard from "../components/AgentCard.tsx";
+import EmptyHomes from "../components/EmptyHomes.tsx";
 import Fact from "../components/Fact.tsx";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import ReadError from "../components/ReadError.tsx";
 import RelayChips from "../components/RelayChips.tsx";
 import Rhythm from "../components/Rhythm.tsx";
-import { useAgent } from "../lib/agent.ts";
+import { useLookupAgent } from "../lib/agent.ts";
+import { useHomes } from "../lib/homes.ts";
 import { pulse } from "../lib/liveness.ts";
 import { agentStatus, type AgentStatus } from "../lib/mcp.ts";
 import { readAgentPublic, type AgentPublic } from "../lib/nostr.ts";
@@ -35,11 +38,17 @@ export default function Status() {
   const t = useT();
   const [, zone] = useTimezone();
   const { session } = useAppShell();
-  const [agent, chooseAgent] = useAgent();
+  const { selected, loading: homesLoading } = useHomes();
+  const [lookup, chooseLookup] = useLookupAgent();
+  const agent = session.signedIn ? (selected?.agent_npub ?? "") : lookup;
   const [seen, setSeen] = useState<Seen | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!agent) {
+      setSeen(null);
+      return;
+    }
     setBusy(true);
     const [status, pub] = await Promise.allSettled([agentStatus(agent), readAgentPublic(agent)]);
     const shown = pub.status === "fulfilled" ? pub.value : null;
@@ -64,6 +73,30 @@ export default function Status() {
   const relays = status?.relays.length ? status.relays : (seen?.pub?.relays ?? []);
   const gap = status?.typical_gap_seconds;
 
+  if (session.signedIn && homesLoading && !selected) {
+    return (
+      <div className="page">
+        <LoadingQuotes heading={t("homes.loading")} />
+      </div>
+    );
+  }
+  if (session.signedIn && !agent) return <EmptyHomes />;
+
+  if (!agent) {
+    return (
+      <div className="page grid max-w-2xl gap-4">
+        <h1 className="text-2xl font-semibold">{t("nav.status")}</h1>
+        <p className="text-sm">{t("status.welcome")}</p>
+        <div className="card p-4">
+          <NpubField value="" label={t("status.changeLabel")} placeholder="name@domain" onChange={chooseLookup} />
+        </div>
+        <Link to="/signin" className="chip chip-accent w-fit">
+          {t("nav.signIn")}
+        </Link>
+      </div>
+    );
+  }
+
   if (!seen) {
     return (
       <div className="page">
@@ -75,7 +108,12 @@ export default function Status() {
   return (
     <div className="page grid gap-3">
       <div className="grid gap-3 lg:grid-cols-[1fr_auto]">
-        <AgentCard npub={agent} profile={seen?.pub?.profile ?? null} nip05Ok={seen?.nip05Ok ?? null} onChoose={chooseAgent} />
+        <AgentCard
+          npub={agent}
+          profile={seen?.pub?.profile ?? null}
+          nip05Ok={seen?.nip05Ok ?? null}
+          onChoose={session.signedIn ? undefined : chooseLookup}
+        />
         <section className="card flex items-center gap-4 p-4 sm:p-5" aria-live="polite">
           <span className={`pulse ${state ? `pulse-${state}` : "muted"}`} aria-hidden />
           <div className="grid gap-0.5">

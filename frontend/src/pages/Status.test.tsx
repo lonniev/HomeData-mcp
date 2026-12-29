@@ -18,10 +18,11 @@ vi.mock("@tollbooth-dpyc/web/react", async (real) => ({
 const { default: Status } = await import("./Status.tsx");
 const { registerHomeData } = await import("../i18n/index.ts");
 await registerHomeData();
-const { DEFAULT_AGENT } = await import("../lib/agent.ts");
+const TEST_AGENT = "npub1xunf43pukyqhp2lee67y9d77zgdxdccc85g42y659y27k6e9tkjs8q54v0";
 
 beforeEach(() => {
   vi.useRealTimers();
+  localStorage.setItem("homedata.lookup", TEST_AGENT);
   agentStatus.mockReset().mockResolvedValue({
     relays: ["wss://relay.tollbooth-dpyc.org", "wss://relay.primal.net", "wss://offchain.pub"],
     snapshots: 3,
@@ -67,8 +68,8 @@ describe("Status", () => {
     expect(screen.getAllByLabelText("Did not return the newest snapshot")).toHaveLength(1);
     expect(container.querySelector(".pulse-live")).not.toBeNull();
     expect(agentStatus).toHaveBeenCalledTimes(1);
-    expect(agentStatus).toHaveBeenCalledWith(DEFAULT_AGENT);
-    expect(nip05Names).toHaveBeenCalledWith("home-data-agent@tollbooth-dpyc.org", DEFAULT_AGENT);
+    expect(agentStatus).toHaveBeenCalledWith(TEST_AGENT);
+    expect(nip05Names).toHaveBeenCalledWith("home-data-agent@tollbooth-dpyc.org", TEST_AGENT);
   });
 
   it("never polls: no second call without Refresh", async () => {
@@ -85,6 +86,13 @@ describe("Status", () => {
     expect(await screen.findByText("Silent")).toBeInTheDocument();
     expect(screen.getByText(/published no relay list/)).toBeInTheDocument();
     expect(container.querySelector(".pulse-silent")).not.toBeNull();
+  });
+
+  it("asks a signed-out visitor to name an agent, and does not assume one", async () => {
+    localStorage.removeItem("homedata.lookup");
+    render(<MemoryRouter><Status /></MemoryRouter>);
+    expect(await screen.findByText(/Sign in to see your homes/)).toBeInTheDocument();
+    expect(agentStatus).not.toHaveBeenCalled();
   });
 
   it("hands off to the error, not the scroller, when the service does not answer", async () => {

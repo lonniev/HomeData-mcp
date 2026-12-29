@@ -70,8 +70,10 @@ def _wakes(agent: FakeAgent) -> list[dict]:
 
 def test_reads_are_metered_and_the_identity_is_free():
     categories = {ti.capability: ti.category for ti in server.TOOL_REGISTRY.values()}
-    assert categories == {"reader_identity": "free", "agent_status": "free", "latest_snapshot": "read",
-                          "list_devices": "read", "live_snapshot": "read", "snapshot_history": "read"}
+    assert categories == {"reader_identity": "free", "agent_status": "free", "my_homes": "free",
+                          "add_home": "free", "remove_home": "free", "rename_home": "free",
+                          "latest_snapshot": "read", "list_devices": "read", "live_snapshot": "read",
+                          "snapshot_history": "read"}
 
 
 async def test_reader_identity_names_the_npub_to_allowlist(home):

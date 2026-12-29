@@ -68,7 +68,9 @@ class FakeRelays:
     async def query(self, relays: list[str], query: dict[str, Any]) -> list[dict[str, Any]]:
         self.queries.append((list(relays), dict(query)))
         found = {e["id"]: e for url in relays for e in self.held.get(url, []) if _matches(e, query)}
-        return list(found.values())
+        events = sorted(found.values(), key=lambda e: e["created_at"], reverse=True)
+        limit = query.get("limit")
+        return events[:limit] if isinstance(limit, int) else events
 
     async def publish(self, relays: list[str], event: dict[str, Any]) -> bool:
         if not self.accept:
@@ -98,6 +100,15 @@ class FakeAgent:
     @property
     def npub(self) -> str:
         return self.key.public_key.bech32()
+
+    def publish_profile(self, nip05: str = "", name: str = "HomeData agent") -> None:
+        """The agent's public kind 0, as SPEC.md says it goes out at startup."""
+        from pynostr.event import Event
+
+        event = Event(kind=0, content=json.dumps({"name": name, "about": "", "nip05": nip05}),
+                      pubkey=self.hex)
+        event.sign(self.key.hex())
+        self.relays.put(BOOTSTRAP, event.to_dict())
 
     def publish(self, content: dict[str, Any], *, part: tuple[int, int] = (1, 1),
                 wakes: tuple[str, ...] = (), created_at: int | None = None,

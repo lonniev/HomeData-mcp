@@ -30,14 +30,25 @@ from tollbooth.params import PatronNpub
 from tollbooth.runtime import OperatorRuntime, register_standard_tools
 from tollbooth.tool_identity import (
     CREATES_REMOTE,
+    DELETES,
     READS,
     READS_REMOTE,
     STANDARD_IDENTITIES,
+    WRITES,
     ToolIdentity,
 )
 
 from homedata_mcp import __version__
 from homedata_mcp.config import get_settings
+from homedata_mcp.homes import (
+    PAGE_DEFAULT,
+    PropertyHomes,
+    forget_scan_cache,
+)
+from homedata_mcp.homes import add_home as save_home
+from homedata_mcp.homes import list_homes as gather_homes
+from homedata_mcp.homes import remove_home as drop_home
+from homedata_mcp.homes import rename_home as relabel_home
 from homedata_mcp.reader import HomeReader
 from homedata_mcp.relays import NostrRelays
 from homedata_mcp.spec import (
@@ -71,7 +82,11 @@ mcp = FastMCP(
         "into the house and never controls a device.\n\n"
         "## Tools\n"
         "homedata_reader_identity (free) names this reader's npub, which the "
-        "app must allowlist. homedata_agent_status (free) says whether a "
+        "app must allowlist. homedata_my_homes (free) lists the homes whose "
+        "snapshots name the caller as an owner, plus homes they saved. "
+        "homedata_add_home, homedata_remove_home and homedata_rename_home "
+        "(free) keep that saved list; saving a home never grants a read. "
+        "homedata_agent_status (free) says whether a "
         "home's agent is publishing: when, how often and on which relays, "
         "with no readings. The metered tools take the home's agent_npub: "
         "homedata_latest_snapshot returns the newest snapshot; "
@@ -96,6 +111,10 @@ LIST_DEVICES_UUID = "d5023c2e-a8ce-4e45-8409-8a5a532c5ed7"
 LIVE_SNAPSHOT_UUID = "e6742270-5829-4920-be7f-388ff0e7057c"
 AGENT_STATUS_UUID = "95b5de9a-abce-4704-beba-cfd888eccd8d"
 SNAPSHOT_HISTORY_UUID = "270333ea-9b4a-450e-b5f2-2bf90c9bb5d0"
+MY_HOMES_UUID = "bd6e49b0-62df-452f-9b1b-97c221f20a7b"
+ADD_HOME_UUID = "c3738ced-51f2-41d7-95cf-66c2efff205b"
+REMOVE_HOME_UUID = "40f62c87-1994-43fe-bac6-91424ba32cd4"
+RENAME_HOME_UUID = "f010e8df-5545-4a15-b2c5-f17859fa24ac"
 
 _DOMAIN_TOOLS = [
     ToolIdentity(
@@ -145,6 +164,38 @@ _DOMAIN_TOOLS = [
         title="Snapshot history",
         behavior=READS_REMOTE,
         intent="Return each device's numeric readings across the snapshots the relays still hold",
+    ),
+    ToolIdentity(
+        tool_id=MY_HOMES_UUID,
+        capability="my_homes",
+        category="free",
+        title="My homes",
+        behavior=READS_REMOTE,
+        intent="List the homes whose snapshots name the caller as an owner, plus homes they saved",
+    ),
+    ToolIdentity(
+        tool_id=ADD_HOME_UUID,
+        capability="add_home",
+        category="free",
+        title="Add home",
+        behavior=WRITES,
+        intent="Save a home's agent npub on this patron's list; saving never grants a read",
+    ),
+    ToolIdentity(
+        tool_id=REMOVE_HOME_UUID,
+        capability="remove_home",
+        category="free",
+        title="Remove home",
+        behavior=DELETES,
+        intent="Drop a saved home from this patron's list; a discovered owned home still appears",
+    ),
+    ToolIdentity(
+        tool_id=RENAME_HOME_UUID,
+        capability="rename_home",
+        category="free",
+        title="Rename home",
+        behavior=WRITES,
+        intent="Set the short label for one of this patron's homes",
     ),
 ]
 
@@ -243,13 +294,33 @@ def metered(tool_id: str) -> Callable:
     return decorator
 
 
-def reader(agent_npub: str) -> HomeReader:
-    """A reader for one home, keyed by this operator's nsec."""
+def operator_nsec() -> str:
+    """This operator's nsec hex: the reader key."""
     nsec_hex = runtime._get_nsec_hex()
     if not nsec_hex:
         raise ValueError("operator nsec is not available; cannot open snapshots")
-    return HomeReader(agent_hex=npub_to_hex(agent_npub.strip()), reader_private_hex=nsec_hex,
-                      io=NostrRelays(get_settings().tollbooth_nostr_relays))
+    return nsec_hex
+
+
+def relay_io() -> NostrRelays:
+    return NostrRelays(get_settings().tollbooth_nostr_relays)
+
+
+def homes_store() -> PropertyHomes:
+    return PropertyHomes(runtime)
+
+
+def reader(agent_npub: str) -> HomeReader:
+    """A reader for one home, keyed by this operator's nsec."""
+    return HomeReader(agent_hex=npub_to_hex(agent_npub.strip()), reader_private_hex=operator_nsec(),
+                      io=relay_io())
+
+
+async def _proven(npub: str) -> dict[str, Any] | None:
+    """Proof gate for the free home-list tools. Tests mock ``require_caller_proof``."""
+    if not npub:
+        return {"success": False, "error": "npub is required. Pass your Nostr public key (npub1...)."}
+    return await runtime.require_caller_proof(npub)
 
 
 def _for_owner(snaps: list[Snapshot], npub: str) -> Snapshot:
@@ -334,6 +405,96 @@ async def agent_status(agent_npub: str) -> dict[str, Any]:
         out |= {"newest_at": snaps[0].taken_at, "oldest_at": snaps[-1].taken_at,
                 "newest_on": [r for r in found.relays if r in found.held_by[snaps[0].snapshot_id]]}
     return out
+
+
+@tool
+async def my_homes(limit: int = PAGE_DEFAULT, offset: int = 0, npub: PatronNpub = "") -> dict[str, Any]:
+    """The homes this patron owns, plus homes they saved.
+
+    Free. Discovery opens the wraps addressed to this reader, groups them by
+    the agent that sealed them, and keeps a home only when its newest
+    snapshot names the caller as an owner. A saved home the caller does not
+    own is listed without its name or device count. Saving never grants a
+    read: every metered tool still checks the snapshot's owners.
+
+    Scan bound: wraps from the last 5 days on the bootstrap relays and the
+    HomeData app's default relays, at most 3000 wraps, then each found
+    agent's own NIP-65 relays. A home whose wraps never reach those relays
+    appears after ``add_home``. Results are cached for 60 seconds.
+
+    Args:
+        limit: Page size, 1 to 50.
+        offset: Homes to skip.
+    """
+    if err := await _proven(npub):
+        return err
+    try:
+        return await gather_homes(
+            io=relay_io(), reader_private_hex=operator_nsec(), store=homes_store(),
+            npub=npub, owner_hex=npub_to_hex(npub), limit=limit, offset=offset)
+    except ValueError as exc:
+        return {"success": False, "error": str(exc)}
+
+
+@tool
+async def add_home(agent_npub: str, label: str = "", npub: PatronNpub = "") -> dict[str, Any]:
+    """Save a home on this patron's list, by the agent's npub or NIP-05.
+
+    Free. Saving never grants a read. The home's snapshots must still name
+    the caller as an owner before Home or History will serve it.
+
+    Args:
+        agent_npub: The npub the HomeData app shows, or the agent's NIP-05.
+        label: A short name for the switcher; empty keeps the home's own name.
+    """
+    if err := await _proven(npub):
+        return err
+    try:
+        saved = await save_home(homes_store(), npub, agent_npub, label)
+    except ValueError as exc:
+        return {"success": False, "error": str(exc)}
+    forget_scan_cache()
+    return saved
+
+
+@tool
+async def remove_home(agent_npub: str, npub: PatronNpub = "") -> dict[str, Any]:
+    """Drop a saved home from this patron's list.
+
+    Free. A home whose snapshots still name the caller as an owner still
+    appears in ``my_homes``: discovery, not the saved list, is the source of
+    owned homes.
+
+    Args:
+        agent_npub: The npub the HomeData app shows, or the agent's NIP-05.
+    """
+    if err := await _proven(npub):
+        return err
+    try:
+        dropped = await drop_home(homes_store(), npub, agent_npub)
+    except ValueError as exc:
+        return {"success": False, "error": str(exc)}
+    forget_scan_cache()
+    return dropped
+
+
+@tool
+async def rename_home(agent_npub: str, label: str, npub: PatronNpub = "") -> dict[str, Any]:
+    """Set the short label for one of this patron's homes.
+
+    Free. A discovered home that was not saved is saved by renaming it.
+
+    Args:
+        agent_npub: The npub the HomeData app shows, or the agent's NIP-05.
+        label: The short name to show.
+    """
+    if err := await _proven(npub):
+        return err
+    try:
+        renamed = await relabel_home(homes_store(), npub, agent_npub, label)
+    except ValueError as exc:
+        return {"success": False, "error": str(exc)}
+    return renamed
 
 
 # ---------------------------------------------------------------------------

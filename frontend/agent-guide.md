@@ -7,6 +7,14 @@ reads on demand and never controls a device.
 
 ## Tools
 
+- `homedata_my_homes(npub, limit?, offset?)` — free. The homes whose
+  snapshots name the caller as an owner, plus homes they saved. Each row
+  has `agent_npub`, `label`, `home`, `nip05`, `last_snapshot_at`,
+  `device_count`, `publishing`, `owned`, `registered`.
+- `homedata_add_home(agent_npub, label?, npub)` — free. Save a home.
+  Saving never grants a read.
+- `homedata_rename_home(agent_npub, label, npub)` — free. Set a short label.
+- `homedata_remove_home(agent_npub, npub)` — free. Drop a saved home.
 - `homedata_agent_status(agent_npub)` — free. Whether the agent is
   publishing: snapshot times, the typical gap, and which relays hold the
   newest. No readings.

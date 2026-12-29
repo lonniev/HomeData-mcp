@@ -3,14 +3,15 @@
  * Home app. Owners only. Nothing is read until the owner picks a priced read.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCw, Zap } from "lucide-react";
 import { useTimezone } from "@tollbooth-dpyc/web/react";
 import DeviceTile from "../components/DeviceTile.tsx";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import PaidAction from "../components/PaidAction.tsx";
+import EmptyHomes from "../components/EmptyHomes.tsx";
 import ReadError from "../components/ReadError.tsx";
-import { useAgent } from "../lib/agent.ts";
+import { useHomes } from "../lib/homes.ts";
 import { byRoom, saveTempUnit, storedTempUnit, type TempUnit } from "../lib/home.ts";
 import { errorCode, latestSnapshot, liveSnapshot, type Snapshot } from "../lib/mcp.ts";
 import { when } from "../lib/time.ts";
@@ -27,11 +28,26 @@ export function forgetHomeSnapshot() {
 export default function Home() {
   const t = useT();
   const [, zone] = useTimezone();
-  const [agent] = useAgent();
+  const { selected, loading: homesLoading } = useHomes();
+  const agent = selected?.agent_npub ?? "";
   const [snap, setSnap] = useState<Snapshot | null>(kept?.agent === agent ? kept.snap : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ title: string; hint?: string } | null>(null);
   const [temp, setTemp] = useState<TempUnit>(() => storedTempUnit(navigator.language));
+
+  useEffect(() => {
+    setSnap(kept?.agent === agent ? kept.snap : null);
+    setError(null);
+  }, [agent]);
+
+  if (homesLoading && !selected) {
+    return (
+      <div className="page">
+        <LoadingQuotes heading={t("homes.loading")} />
+      </div>
+    );
+  }
+  if (!agent) return <EmptyHomes />;
 
   const read = (how: typeof latestSnapshot) => async () => {
     setBusy(true);

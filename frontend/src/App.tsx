@@ -1,8 +1,10 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Activity, ChartLine, House, Tag } from "lucide-react";
+import { Activity, Building2, ChartLine, House, Tag } from "lucide-react";
 import { AppShell, SiteNav, matchesPath, useAppShell, useBalance, useDebugLog, type SiteNavClassNames } from "@tollbooth-dpyc/web/react";
 import icon from "./assets/icon-96.png";
+import HomesSwitcher from "./components/HomesSwitcher.tsx";
+import { HomesProvider } from "./lib/homes.ts";
 import Status from "./pages/Status.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import { useT } from "./i18n/index.ts";
@@ -13,6 +15,7 @@ const History = lazy(() => import("./pages/History.tsx"));
 const Prices = lazy(() => import("./pages/Prices.tsx"));
 const Credits = lazy(() => import("./pages/Credits.tsx"));
 const Profile = lazy(() => import("./pages/Profile.tsx"));
+const Homes = lazy(() => import("./pages/Homes.tsx"));
 
 const NAV: SiteNavClassNames = {
   root: "flex flex-wrap items-center gap-2",
@@ -77,6 +80,7 @@ function Nav() {
     { href: "/", label: t("nav.status"), icon: <Activity size={16} aria-hidden />, end: true },
     { href: "/home", label: t("nav.home"), icon: <House size={16} aria-hidden /> },
     { href: "/history", label: t("nav.history"), icon: <ChartLine size={16} aria-hidden /> },
+    ...(session.signedIn ? [{ href: "/homes", label: t("nav.homes"), icon: <Building2 size={16} aria-hidden /> }] : []),
     { href: "/prices", label: t("nav.prices"), icon: <Tag size={16} aria-hidden /> },
   ];
   return (
@@ -88,7 +92,10 @@ function Nav() {
         renderLink={({ href, ...p }) => <Link to={href} {...p} />}
         trailing={
           session.signedIn ? (
-            <Balance />
+            <>
+              <HomesSwitcher />
+              <Balance />
+            </>
           ) : (
             <Link to="/signin" className="chip chip-accent">
               {t("nav.signIn")}
@@ -130,6 +137,7 @@ function Site() {
   useDebugLog();
   return (
     <BrowserRouter>
+      <HomesProvider>
       <div className="flex min-h-dvh flex-col">
         <Backdrop />
         <Nav />
@@ -141,6 +149,7 @@ function Site() {
               <Route path="prices" element={<Prices />} />
               <Route path="home" element={<Guard><Home /></Guard>} />
               <Route path="history" element={<Guard><History /></Guard>} />
+              <Route path="homes" element={<Guard><Homes /></Guard>} />
               <Route path="wallet" element={<Guard><Credits /></Guard>} />
               <Route path="profile" element={<Guard><Profile /></Guard>} />
               <Route path="*" element={<Navigate to="/" replace />} />
@@ -149,6 +158,7 @@ function Site() {
         </main>
         <Footer />
       </div>
+      </HomesProvider>
     </BrowserRouter>
   );
 }
