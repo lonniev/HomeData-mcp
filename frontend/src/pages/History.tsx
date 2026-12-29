@@ -67,9 +67,10 @@ export default function History() {
       </header>
 
       {error && <ReadError title={error} />}
-      {!past && !error && (busy ? <LoadingQuotes heading={t("history.loading")} /> : <p className="card muted p-6 text-center text-sm">{t("history.empty")}</p>)}
+      {busy && <LoadingQuotes heading={t("history.loading")} />}
+      {!past && !error && !busy && <p className="card muted p-6 text-center text-sm">{t("history.empty")}</p>}
 
-      {past && (
+      {past && !busy && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {past.devices.map((d) => (
             <section key={d.device_id} className="card grid content-start gap-2 p-3">
