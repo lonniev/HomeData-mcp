@@ -36,6 +36,11 @@ HISTORY_SECONDS = 5 * 24 * 60 * 60
 #: A wake older than this is dropped by the agent.
 WAKE_TTL_SECONDS = 60
 
+#: What a snapshot lets a caller see. An owner sees everything; a reader the
+#: home's status without device names.
+OWNER = "owner"
+READER = "reader"
+
 
 @dataclass
 class Snapshot:
@@ -48,14 +53,23 @@ class Snapshot:
     parts_of: int
     #: Opaque home id from ``home.id``; empty when the snapshot has none.
     home_id: str = ""
-    #: Hex pubkeys the agent names as the home's owners; only they are served.
+    #: Hex pubkeys the agent names as the home's owners; they are served everything.
     owners: frozenset[str] = frozenset()
+    #: Hex pubkeys the agent names as the home's readers, when the snapshot
+    #: carries ``readers``; they are served the home's status, not its devices.
+    readers: frozenset[str] = frozenset()
     parts: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
     wakes: set[str] = field(default_factory=set)
 
     @property
     def devices(self) -> list[dict[str, Any]]:
         return [d for n in sorted(self.parts) for d in self.parts[n]]
+
+    def role_of(self, caller_hex: str) -> str:
+        """``owner``, ``reader``, or empty when this snapshot does not name ``caller_hex``."""
+        if caller_hex in self.owners:
+            return OWNER
+        return READER if caller_hex in self.readers else ""
 
     @property
     def parts_missing(self) -> list[int]:
@@ -112,11 +126,12 @@ def home_group_key(home_id: str, agent_npub: str) -> str:
     return home_id or agent_npub
 
 
-def _owners(content: dict[str, Any]) -> frozenset[str]:
-    owners = content.get("owners")
-    if not isinstance(owners, list):
+def _pubkeys(content: dict[str, Any], key: str) -> frozenset[str]:
+    """A list of hex pubkeys from the content (``owners``, ``readers``), lower case."""
+    keys = content.get(key)
+    if not isinstance(keys, list):
         return frozenset()
-    return frozenset(o.lower() for o in owners if isinstance(o, str))
+    return frozenset(k.lower() for k in keys if isinstance(k, str))
 
 
 def _part(rumor: dict[str, Any]) -> tuple[dict[str, Any], int, int, set[str]] | None:
@@ -157,7 +172,8 @@ def assemble(rumors: list[dict[str, Any]]) -> list[Snapshot]:
             home_id=home_id,
             agent=content.get("agent") if isinstance(content.get("agent"), dict) else {},
             parts_of=of,
-            owners=_owners(content),
+            owners=_pubkeys(content, "owners"),
+            readers=_pubkeys(content, "readers"),
         ))
         snap.parts[n] = [d for d in content["devices"] if isinstance(d, dict)]
         snap.wakes |= wakes
@@ -252,6 +268,73 @@ def series(snapshots: list[Snapshot], max_points: int) -> list[dict[str, Any]]:
         lines = [line | {"points": _thin(line["points"], max_points)} for line in entry.pop("lines").values()]
         if lines:
             out.append(entry | {"series": lines})
+    return out
+
+
+#: Short HAP characteristic ids the status summary words, as the front end's
+#: ``KINDS`` does. Ranges are read as numbers; the rest are states, 1 or true
+#: meaning open, detected or occupied.
+SUMMARY_KINDS = {"11": "temperature", "10": "humidity", "6A": "contact", "22": "motion",
+                 "71": "occupancy", "70": "leak", "76": "smoke"}
+RANGE_KINDS = frozenset({"temperature", "humidity"})
+#: States that put a device on an owner's attention list.
+ALERT_KINDS = frozenset({"contact", "leak", "smoke"})
+APPLE_BASE = "-0000-1000-8000-0026BB765291"
+
+
+def short_type(uuid: Any) -> str:
+    """``00000011-0000-1000-8000-0026BB765291`` -> ``11``; anything else upper-cased as it is."""
+    text = str(uuid).upper()
+    return (text[:8].lstrip("0") or "0") if text.endswith(APPLE_BASE) else text
+
+
+def summarize(devices: list[dict[str, Any]], *, names: bool) -> dict[str, Any]:
+    """A home at a glance: device counts, temperature and humidity ranges, and states.
+
+    ``attention`` (devices unreachable, low on battery, open, leaking or
+    smoky, by accessory and room) is included only when ``names``: device
+    and room names are for owners.
+    """
+    ranges: dict[str, dict[str, Any]] = {}
+    states: dict[str, dict[str, int]] = {}
+    attention: list[dict[str, Any]] = []
+    reachable = battery_low = 0
+    for device in devices:
+        flags: list[str] = []
+        if device.get("reachable") is False:
+            flags.append("unreachable")
+        else:
+            reachable += 1
+        battery = device.get("battery")
+        if isinstance(battery, dict) and battery.get("low") is True:
+            battery_low += 1
+            flags.append("battery_low")
+        for reading in device.get("readings") or []:
+            if not isinstance(reading, dict):
+                continue
+            kind = SUMMARY_KINDS.get(short_type(reading.get("characteristic_type", "")))
+            value = _number(reading.get("value"))
+            if kind is None or value is None:
+                continue
+            if kind in RANGE_KINDS:
+                span = ranges.setdefault(kind, {"min": value, "max": value,
+                                                "unit": reading.get("unit"), "sensors": 0})
+                span["min"], span["max"] = min(span["min"], value), max(span["max"], value)
+                span["sensors"] += 1
+                continue
+            state = states.setdefault(kind, {"active": 0, "sensors": 0})
+            state["sensors"] += 1
+            if value:
+                state["active"] += 1
+                if kind in ALERT_KINDS:
+                    flags.append(kind)
+        if flags:
+            attention.append({"accessory": device.get("accessory"), "room": device.get("room"), "flags": flags})
+    out: dict[str, Any] = {"devices": len(devices), "reachable": reachable,
+                           "unreachable": len(devices) - reachable, "battery_low": battery_low,
+                           "ranges": ranges, "states": states}
+    if names:
+        out["attention"] = attention
     return out
 
 
