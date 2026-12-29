@@ -99,6 +99,8 @@ def parse_home(content: dict[str, Any]) -> tuple[str, str]:
         return "", raw
     if isinstance(raw, dict):
         ident, label = raw.get(HOME_ID_KEY), raw.get(HOME_NAME_KEY)
+        # ``id`` is opaque: keep the string exactly, including case. ``null``
+        # or a missing id means the snapshot has no home id.
         home_id = ident if isinstance(ident, str) else ""
         name = label if isinstance(label, str) else ""
         return home_id, name
@@ -168,6 +170,36 @@ def device_summary(device: dict[str, Any]) -> dict[str, Any]:
     return {k: device.get(k) for k in keys}
 
 
+def device_key(device: dict[str, Any]) -> tuple[str, str]:
+    """How one home's devices match across agents: accessory name and room.
+
+    ``device_id`` is derived from a per-device HomeKit identifier, so the Mac
+    and the iPad give the same accessory different ids. Names are compared
+    exactly as published.
+    """
+    accessory, room = device.get("accessory"), device.get("room")
+    return (accessory if isinstance(accessory, str) else "",
+            room if isinstance(room, str) else "")
+
+
+def merge_devices(snapshots: list[Snapshot]) -> list[dict[str, Any]]:
+    """The newest reading of each accessory-and-room across ``snapshots``.
+
+    ``snapshots`` are newest first. The first time a key appears is the
+    newest view of that device.
+    """
+    seen: set[tuple[str, str]] = set()
+    merged: list[dict[str, Any]] = []
+    for snap in snapshots:
+        for device in snap.devices:
+            key = device_key(device)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(device)
+    return merged
+
+
 def in_room(devices: list[dict[str, Any]], room: str) -> list[dict[str, Any]]:
     """Devices in ``room`` (any case); all of them when ``room`` is blank."""
     wanted = room.strip().casefold()
@@ -202,10 +234,10 @@ def series(snapshots: list[Snapshot], max_points: int) -> list[dict[str, Any]]:
     most ``max_points`` with the newest point always kept. Text readings are
     left out: there is nothing to draw.
     """
-    devices: dict[str, dict[str, Any]] = {}
+    devices: dict[tuple[str, str], dict[str, Any]] = {}
     for snap in reversed(snapshots):
         for device in snap.devices:
-            entry = devices.setdefault(str(device.get("device_id")), {"lines": {}})
+            entry = devices.setdefault(device_key(device), {"lines": {}})
             entry.update({k: device.get(k) for k in ("device_id", "accessory", "room")})
             for reading in device.get("readings") or []:
                 value = _number(reading.get("value")) if isinstance(reading, dict) else None

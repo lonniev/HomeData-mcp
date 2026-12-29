@@ -35,7 +35,10 @@ reader (the last 5 days, at most 3,000 wraps, on the bootstrap relays and
 the HomeData app's default relays, then each found agent's own NIP-65
 relays), grouping them by `home.id` when the snapshot carries
 `home: {id, name}`, and keeping those whose newest snapshot names the
-caller. `home.id` is an opaque string and is compared exactly. Saved
+caller. `home.id` is an opaque string and is compared exactly. A bare-string
+`home` is the older name-only form and has no id. When Latest or History
+combine agents of one home, devices match on accessory name and room,
+because `device_id` differs per agent. Saved
 homes live in the wheel's property store, keyed by patron npub. A saved
 home the caller does not own is listed without its name or device count.
 A peer MCP such as FolioSteward can call `my_homes` for a steward npub

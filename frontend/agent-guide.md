@@ -30,7 +30,8 @@ reads on demand and never controls a device.
   publishing agents and returns the newest fresh snapshot.
 - `homedata_snapshot_history(home_id?, agent_npub?, npub)` — each device's
   numeric readings over the five days the relays keep, merged across
-  agents that share a `home.id`.
+  agents that share a `home.id`. Devices match by accessory name and
+  room, not `device_id`.
 
 Metered tools serve only the npubs the app lists as owners, and a call that
 finds nothing costs nothing. The event format is SPEC.md in

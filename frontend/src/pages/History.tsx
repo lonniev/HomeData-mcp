@@ -89,7 +89,7 @@ export default function History() {
       {past && !busy && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {past.devices.map((d) => (
-            <section key={d.device_id} className="card grid content-start gap-2 p-3">
+            <section key={`${d.accessory}\t${d.room}`} className="card grid content-start gap-2 p-3">
               <h2 className="flex items-baseline justify-between gap-2">
                 <span className="truncate font-semibold">{d.accessory}</span>
                 <span className="muted shrink-0 text-xs">{d.room}</span>

@@ -105,7 +105,7 @@ export default function Home() {
               <h2 className="text-sm font-semibold">{room}</h2>
               <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
                 {devices.map((d) => (
-                  <DeviceTile key={d.device_id} device={d} temp={temp} />
+                  <DeviceTile key={`${d.accessory}\t${d.room}`} device={d} temp={temp} />
                 ))}
               </div>
             </section>

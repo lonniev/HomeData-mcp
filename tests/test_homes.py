@@ -249,7 +249,49 @@ async def test_snapshots_without_a_home_id_fall_back_to_the_agent_npub(office, l
     assert {h["key"] for h in listed["homes"]} == {farm.npub, barn.npub}
     assert all(h["home_id"] == "" for h in listed["homes"])
     latest = await _call("latest_snapshot", agent_npub=farm.npub, npub=OWNER_NPUB)
-    assert latest["snapshot_id"] == "farm" and latest["home_id"] == ""
+    assert latest["snapshot_id"] == "farm" and latest["home_id"] == "" and latest["home"] == "Farmhouse"
+
+
+def _agent_devices(device_id: str, temperature: float, extra: dict | None = None) -> list[dict]:
+    mudroom = {
+        "device_id": device_id,
+        "accessory": "Mudroom Sensor",
+        "room": "Mudroom",
+        "readings": [{"service": "Temperature", "service_type": "8A", "characteristic_type": "11",
+                      "name": "Current Temperature", "value": temperature, "unit": "°C",
+                      "observed_at": "2026-12-28T23:00:00Z"}],
+    }
+    devices = [mudroom]
+    if extra:
+        devices.append(extra)
+    return devices
+
+
+async def test_latest_and_history_merge_the_same_accessory_across_agents(office, ledger):
+    farm, barn, _, _ = office
+    barn.owners = [OWNER.public_key.hex()]
+    now = int(time.time())
+    mac = _with_home("mac", "home-farm", "Farmhouse", iso(now - 60))
+    mac["devices"] = _agent_devices("mac-mudroom", 18.0, {
+        "device_id": "mac-barn", "accessory": "Barn Door", "room": "Barn",
+        "readings": [{"service": "Barn Door", "service_type": "80", "characteristic_type": "6A",
+                      "name": "Contact", "value": 0, "unit": None, "observed_at": iso(now - 60)}],
+    })
+    ipad = _with_home("ipad", "home-farm", "Farmhouse", iso(now))
+    ipad["devices"] = _agent_devices("ipad-mudroom", 19.5)
+    farm.publish(mac, created_at=now - 60)
+    barn.publish(ipad, created_at=now)
+    latest = await _call("latest_snapshot", home_id="home-farm", npub=OWNER_NPUB)
+    assert latest["snapshot_id"] == "ipad" and latest["home"] == "Farmhouse"
+    by_place = {(d["accessory"], d["room"]): d for d in latest["devices"]}
+    assert set(by_place) == {("Mudroom Sensor", "Mudroom"), ("Barn Door", "Barn")}
+    assert by_place[("Mudroom Sensor", "Mudroom")]["device_id"] == "ipad-mudroom"
+    assert by_place[("Mudroom Sensor", "Mudroom")]["readings"][0]["value"] == 19.5
+    history = await _call("snapshot_history", home_id="home-farm", npub=OWNER_NPUB)
+    places = {(d["accessory"], d["room"]): d for d in history["devices"]}
+    assert set(places) == {("Mudroom Sensor", "Mudroom"), ("Barn Door", "Barn")}
+    points = places[("Mudroom Sensor", "Mudroom")]["series"][0]["points"]
+    assert [value for _, value in points] == [18.0, 19.5]
 
 
 def test_publishing_matches_the_status_pulse():

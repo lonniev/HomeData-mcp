@@ -11,6 +11,7 @@ from homedata_mcp.spec import (
     epoch,
     home_group_key,
     in_room,
+    merge_devices,
     parse_home,
     series,
     typical_gap,
@@ -65,14 +66,18 @@ def test_what_is_not_a_v1_snapshot_is_skipped():
 
 
 def test_home_object_keeps_an_opaque_id_and_a_string_home_has_none():
-    assert parse_home({"home": {"id": "not-a-uuid", "name": "Farmhouse"}}) == ("not-a-uuid", "Farmhouse")
+    assert parse_home({"home": {"id": "4C7E2A91-6B3D-4F58-A0E2-9D1B5C8F3E60", "name": "Farmhouse"}}) == (
+        "4C7E2A91-6B3D-4F58-A0E2-9D1B5C8F3E60", "Farmhouse")
     assert parse_home({"home": "Farmhouse"}) == ("", "Farmhouse")
+    assert parse_home({"home": {"id": None, "name": "Farmhouse"}}) == ("", "Farmhouse")
     assert parse_home({"home": {"name": "Farmhouse"}}) == ("", "Farmhouse")
     assert parse_home({"home_id": "ignored", "home": "Farmhouse"}) == ("", "Farmhouse")
     assert home_group_key("abc", "npub1agent") == "abc"
     assert home_group_key("", "npub1agent") == "npub1agent"
-    [snap] = assemble([_rumor(example() | {"home": {"id": "home-1", "name": "Farmhouse"}})])
-    assert snap.home_id == "home-1" and snap.home == "Farmhouse"
+    [named] = assemble([_rumor(example())])
+    assert named.home_id == "" and named.home == "Farmhouse"
+    [snap] = assemble([_rumor(example() | {"home": {"id": "4c7e2a91-6b3d-4f58-a0e2-9d1b5c8f3e60", "name": "Farmhouse"}})])
+    assert snap.home_id == "4c7e2a91-6b3d-4f58-a0e2-9d1b5c8f3e60" and snap.home == "Farmhouse"
 
 
 def test_owners_come_from_the_content_in_lower_case():
@@ -116,7 +121,7 @@ def _sensor(value, observed_at, **more):
 
 def test_series_are_oldest_first_named_by_the_newest_snapshot_and_numeric_only():
     snaps = assemble([
-        _taken("a", "2026-12-28T23:00:00Z", [_sensor(18.0, "2026-12-28T22:59:50Z", room="Hall")]),
+        _taken("a", "2026-12-28T23:00:00Z", [_sensor(18.0, "2026-12-28T22:59:50Z")]),
         _taken("b", "2026-12-28T23:05:00Z", [_sensor(True, "2026-12-28T23:04:50Z")]),
         _taken("c", "2026-12-28T23:10:00Z", [_sensor("warm", "2026-12-28T23:09:50Z")]),
     ])
@@ -135,6 +140,30 @@ def test_a_reading_without_a_good_time_takes_the_snapshots():
 def test_a_device_with_nothing_to_draw_is_left_out():
     [snap] = assemble([_taken("a", "2026-12-28T23:00:00Z", [_sensor("warm", "2026-12-28T22:59:50Z")])])
     assert series([snap], 10) == []
+
+
+def test_series_and_latest_match_devices_by_accessory_and_room_not_device_id():
+    mac = _sensor(18.0, "2026-12-28T23:00:00Z") | {"device_id": "mac-id"}
+    ipad = _sensor(19.5, "2026-12-28T23:05:00Z") | {"device_id": "ipad-id"}
+    barn = {"device_id": "mac-barn", "accessory": "Barn Door", "room": "Barn",
+            "readings": [{"service": "Barn Door", "service_type": "80", "characteristic_type": "6A",
+                          "name": "Contact", "value": 1, "unit": None, "observed_at": "2026-12-28T23:00:00Z"}]}
+    snaps = assemble([
+        _taken("mac", "2026-12-28T23:00:00Z", [mac, barn]),
+        _taken("ipad", "2026-12-28T23:05:00Z", [ipad]),
+    ])
+    merged = merge_devices(snaps)
+    assert [(d["accessory"], d["room"], d["device_id"]) for d in merged] == [
+        ("Mudroom Sensor", "Mudroom", "ipad-id"),
+        ("Barn Door", "Barn", "mac-barn"),
+    ]
+    devices = {(d["accessory"], d["room"]): d for d in series(snaps, 10)}
+    assert set(devices) == {("Mudroom Sensor", "Mudroom"), ("Barn Door", "Barn")}
+    assert devices[("Mudroom Sensor", "Mudroom")]["device_id"] == "ipad-id"
+    assert devices[("Mudroom Sensor", "Mudroom")]["series"][0]["points"] == [
+        [epoch("2026-12-28T23:00:00Z"), 18.0],
+        [epoch("2026-12-28T23:05:00Z"), 19.5],
+    ]
 
 
 def test_series_are_thinned_evenly_and_keep_the_newest_point():

@@ -59,6 +59,7 @@ from homedata_mcp.spec import (
     device_summary,
     epoch,
     in_room,
+    merge_devices,
     series,
     typical_gap,
 )
@@ -357,10 +358,6 @@ async def _owned(within_hours: float, npub: str, *, agent_npub: str = "", home_i
     return snaps
 
 
-async def _latest(within_hours: float, npub: str, *, agent_npub: str = "", home_id: str = "") -> Snapshot:
-    return (await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id))[0]
-
-
 # ---------------------------------------------------------------------------
 # Free tools
 # ---------------------------------------------------------------------------
@@ -526,14 +523,17 @@ async def latest_snapshot(agent_npub: str = "", home_id: str = "", within_hours:
     HAP ``characteristic_type``, a value, a unit and an ``observed_at``.
     Only the home's owners are served. Nothing found, or a caller who is not
     an owner, costs nothing. Snapshots from several agents that carry the
-    same ``home.id`` are one home; the newest across them is served.
+    same ``home.id`` are one home. Devices are matched across agents by
+    accessory name and room, not ``device_id``, and the newest reading of
+    each is served.
 
     Args:
         agent_npub: The npub the HomeData app shows for its install.
         home_id: The opaque ``home.id`` from the snapshot, when it has one.
         within_hours: How far back to look, up to 120 (5 days).
     """
-    return (await _latest(within_hours, npub, agent_npub=agent_npub, home_id=home_id)).as_dict()
+    snaps = await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
+    return snaps[0].as_dict() | {"devices": merge_devices(snaps)}
 
 
 @tool
@@ -549,10 +549,11 @@ async def list_devices(agent_npub: str = "", home_id: str = "", room: str = "", 
         room: Only devices in this room (any case). Omit for all.
         within_hours: How far back to look for a snapshot, up to 120.
     """
-    snap = await _latest(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
+    snaps = await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
+    snap = snaps[0]
     return {"snapshot_id": snap.snapshot_id, "taken_at": snap.taken_at, "home": snap.home,
             "home_id": snap.home_id,
-            "devices": [device_summary(d) for d in in_room(snap.devices, room)]}
+            "devices": [device_summary(d) for d in in_room(merge_devices(snaps), room)]}
 
 
 @tool
@@ -565,7 +566,8 @@ async def snapshot_history(agent_npub: str = "", home_id: str = "", within_hours
     A series is one reading of one device, its points ``[epoch, value]``
     oldest first, at most 288 of them spread evenly. True/false readings
     are 1/0; text readings are left out. Snapshots from several agents that
-    carry the same ``home.id`` are merged.
+    carry the same ``home.id`` are merged, matching devices by accessory
+    name and room rather than ``device_id``.
 
     Args:
         agent_npub: The npub the HomeData app shows for its install.
@@ -604,8 +606,9 @@ async def live_snapshot(agent_npub: str = "", home_id: str = "", wait_seconds: i
                if snap is not None]
     if not answers:
         raise AppTimeout(f"the HomeData app did not answer; {NOT_RUNNING}")
-    newest = max(answers, key=lambda s: s.taken_at)
-    return _for_owner([newest], npub).as_dict()
+    answers.sort(key=lambda s: s.taken_at, reverse=True)
+    newest = _for_owner(answers, npub)
+    return newest.as_dict() | {"devices": merge_devices(answers)}
 
 
 def main() -> None:
