@@ -36,6 +36,8 @@ export default function DeviceTile({ device, temp }: { device: Device; temp: Tem
   const open = kind === "contact" && first && (first.value === 1 || first.value === true);
   const Icon = open ? DoorOpen : ICONS[kind];
   const off = !device.reachable;
+  const level = device.battery?.level;
+  const charge = typeof level === "number" ? t("home.battery", { level }) : null;
   return (
     <article className={`tile ${off ? "tile-off" : ""}`} aria-disabled={off || undefined}>
       <div className="flex items-start justify-between gap-2">
@@ -52,12 +54,12 @@ export default function DeviceTile({ device, temp }: { device: Device; temp: Tem
       <div className="truncate text-sm font-medium" title={device.accessory}>
         {device.accessory}
       </div>
-      {!off && (rest.length > 0 || device.battery) && (
+      {!off && (rest.length > 0 || charge) && (
         <div className="muted flex flex-wrap gap-x-2 text-xs">
           {rest.slice(0, 3).map((r) => (
             <span key={`${r.service}/${r.characteristic_type}`}>{readingText(r, temp, t)}</span>
           ))}
-          {device.battery && <span>{t("home.battery", { level: device.battery.level })}</span>}
+          {charge && <span>{charge}</span>}
         </div>
       )}
     </article>

@@ -11,8 +11,9 @@ configureTollbooth({
   appName: "HomeData",
   mcpUrl: (import.meta.env.VITE_MCP_URL as string) || "/mcp",
   operatorUrl: "https://homedata-mcp.fastmcp.app",
-  // Free, and takes no npub: a stranger reading Status sends none.
-  extraBootstrapTools: ["agent_status"],
+  // Free, and take no npub: a stranger reading Status sends none, and the
+  // signed-in owner's npub would fail reader_identity's strict signature.
+  extraBootstrapTools: ["agent_status", "reader_identity"],
   quietTools: ["check_balance"],
 });
 
