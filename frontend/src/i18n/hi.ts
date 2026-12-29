@@ -88,6 +88,11 @@ const words: Translation = {
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "क्रेडिट घर और इतिहास की रीडिंग का भुगतान करते हैं। स्थिति मुफ़्त है।",
   "wallet.loading": "वॉलेट पढ़ा जा रहा है…",
+  "tiles.porchLight": "बरामदा बत्ती",
+  "tiles.lockedDoor": "बंद दरवाज़ा",
+  "tiles.closedWindows": "बंद खिड़कियाँ",
+  "tiles.watchfulEye": "सजग नज़र",
+  "tiles.sentinel": "पहरेदार",
   "profile.language": "भाषा",
 };
 

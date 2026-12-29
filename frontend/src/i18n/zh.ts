@@ -88,6 +88,11 @@ const words: Translation = {
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "额度用于支付“家”和“历史”的读取。状态免费。",
   "wallet.loading": "正在读取钱包…",
+  "tiles.porchLight": "门廊灯",
+  "tiles.lockedDoor": "锁好的门",
+  "tiles.closedWindows": "关好的窗",
+  "tiles.watchfulEye": "警觉之眼",
+  "tiles.sentinel": "哨兵",
   "profile.language": "语言",
 };
 

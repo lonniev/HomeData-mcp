@@ -7,7 +7,9 @@ const useBalance = vi.fn();
 vi.mock("@tollbooth-dpyc/web/react", async (real) => ({
   ...(await real<object>()),
   useBalance: () => useBalance(),
-  Wallet: () => <p>Wallet ready</p>,
+  Wallet: ({ decorateTile }: { decorateTile?: (sats: number) => { name?: string } | undefined }) => (
+    <p>Wallet ready {decorateTile?.(100)?.name}</p>
+  ),
 }));
 
 const { default: Credits } = await import("./Credits.tsx");
@@ -33,7 +35,7 @@ describe("Credits", () => {
       refresh: async () => {},
     });
     rerender(<MemoryRouter><Credits /></MemoryRouter>);
-    expect(await screen.findByText("Wallet ready")).toBeInTheDocument();
+    expect(await screen.findByText("Wallet ready Porch light")).toBeInTheDocument();
     expect(screen.queryByText("Reading the wallet…")).not.toBeInTheDocument();
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });
@@ -41,7 +43,7 @@ describe("Credits", () => {
   it("hands off to the wallet error, not the scroller", async () => {
     useBalance.mockReturnValue({ bal: null, error: "ledger down", sats: null, refresh: async () => {} });
     render(<MemoryRouter><Credits /></MemoryRouter>);
-    expect(screen.getByText("Wallet ready")).toBeInTheDocument();
+    expect(screen.getByText("Wallet ready Porch light")).toBeInTheDocument();
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });
 });

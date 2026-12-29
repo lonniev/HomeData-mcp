@@ -88,6 +88,11 @@ const words: Translation = {
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "クレジットはホームと履歴の読み取りに使われます。状態は無料です。",
   "wallet.loading": "ウォレットを読んでいます…",
+  "tiles.porchLight": "ポーチ灯",
+  "tiles.lockedDoor": "施錠ドア",
+  "tiles.closedWindows": "閉めた窓",
+  "tiles.watchfulEye": "見張りの目",
+  "tiles.sentinel": "番兵",
   "profile.language": "言語",
 };
 

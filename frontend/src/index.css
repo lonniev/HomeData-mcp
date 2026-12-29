@@ -293,6 +293,80 @@ body {
   }
 }
 
+/* Named top-up tiles: emoji and name on the left, sats on the right.
+   Stats and other wallet quantities sit on the right in tabular figures. */
+.tb-wallet-stat {
+  align-items: stretch;
+}
+.tb-wallet-stat-value {
+  width: 100%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.tb-wallet-figure,
+.tb-wallet-amount,
+.tb-wallet-tile-sats,
+.tb-wallet-input {
+  font-variant-numeric: tabular-nums;
+}
+.tb-wallet-hero {
+  justify-content: flex-end;
+}
+.tb-wallet-tile-body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name sats"
+    "name unit";
+  align-items: center;
+  column-gap: 0.5rem;
+  min-width: 0;
+}
+.tb-wallet-tile-name {
+  grid-area: name;
+  min-width: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+/* Named tiles keep three columns from tablet width up, so the emoji, name
+   and right-aligned amount stay on one line. */
+@media (min-width: 40rem) {
+  .tb-wallet .tb-wallet-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.tb-wallet-tile-sats,
+.tb-wallet-tile-unit {
+  text-align: right;
+}
+.tb-wallet-tile-sats {
+  grid-area: sats;
+}
+.tb-wallet-tile-unit {
+  grid-area: unit;
+}
+.tb-wallet-input.tb-wallet-custom {
+  text-align: right;
+}
+.tb-wallet-line .tb-wallet-amount {
+  margin-inline-start: auto;
+  text-align: right;
+}
+@media (max-width: 47.99rem) {
+  .tb-wallet-tile-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "name"
+      "sats"
+      "unit";
+  }
+  .tb-wallet-tile-name {
+    font-size: 0.75rem;
+  }
+}
+
 @keyframes hd-ring {
   0% {
     transform: scale(0.55);
