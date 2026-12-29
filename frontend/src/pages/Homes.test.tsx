@@ -26,6 +26,7 @@ vi.mock("../lib/mcp.ts", () => ({
 }));
 vi.mock("../lib/homes.ts", () => ({
   useHomes: () => homesState,
+  homeKey: (home: { key?: string; home_id?: string; agent_npub: string }) => home.key || home.home_id || home.agent_npub,
 }));
 
 const { default: Homes } = await import("./Homes.tsx");
@@ -55,6 +56,8 @@ describe("Homes", () => {
 
   it("lists a home with its status, last seen and device count", async () => {
     homesState.homes = [{
+      key: TEST_AGENT,
+      home_id: "",
       agent_npub: TEST_AGENT,
       label: "Farmhouse",
       home: "Farmhouse",

@@ -31,7 +31,7 @@ export default function History() {
   const t = useT();
   const [, zone] = useTimezone();
   const { selected, loading: homesLoading } = useHomes();
-  const agent = selected?.agent_npub ?? "";
+  const agent = selected ? (selected.key || selected.home_id || selected.agent_npub) : "";
   const [past, setPast] = useState<Past | null>(kept?.agent === agent ? kept.past : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +55,7 @@ export default function History() {
     setBusy(true);
     setError(null);
     try {
-      const next = await snapshotHistory(agent);
+      const next = await snapshotHistory(selected!);
       kept = { agent, past: next };
       setPast(next);
     } catch {

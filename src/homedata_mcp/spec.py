@@ -22,6 +22,15 @@ SNAPSHOT_KIND = 4360
 WAKE_KIND = 4361
 SPEC_VERSION = 1
 
+#: Snapshot content field for the home. The current shape is
+#: ``home: {id, name}``. ``id`` is an opaque string: readers compare it
+#: exactly and never parse it. A string ``home`` is the older shape (name
+#: only) and falls back to grouping by agent npub. This is the one place
+#: those field names live.
+HOME_FIELD = "home"
+HOME_ID_KEY = "id"
+HOME_NAME_KEY = "name"
+
 #: The agent's wraps expire five days after the snapshot.
 HISTORY_SECONDS = 5 * 24 * 60 * 60
 #: A wake older than this is dropped by the agent.
@@ -37,6 +46,8 @@ class Snapshot:
     home: str
     agent: dict[str, Any]
     parts_of: int
+    #: Opaque home id from ``home.id``; empty when the snapshot has none.
+    home_id: str = ""
     #: Hex pubkeys the agent names as the home's owners; only they are served.
     owners: frozenset[str] = frozenset()
     parts: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
@@ -55,6 +66,7 @@ class Snapshot:
             "snapshot_id": self.snapshot_id,
             "taken_at": self.taken_at,
             "home": self.home,
+            "home_id": self.home_id,
             "agent": self.agent,
             "complete": not self.parts_missing,
             "parts_missing": self.parts_missing,
@@ -73,6 +85,29 @@ def _time(value: str) -> datetime:
 def epoch(value: str) -> int:
     """An ISO-8601 time from a snapshot, as whole seconds since 1970."""
     return int(_time(value).timestamp())
+
+
+def parse_home(content: dict[str, Any]) -> tuple[str, str]:
+    """``(home_id, home_name)`` from a snapshot's content.
+
+    ``home: {id, name}`` is the current shape. ``id`` is kept as an opaque
+    string and is not parsed. A string ``home`` is the older name-only
+    shape, with an empty id. Anything else is ignored.
+    """
+    raw = content.get(HOME_FIELD)
+    if isinstance(raw, str):
+        return "", raw
+    if isinstance(raw, dict):
+        ident, label = raw.get(HOME_ID_KEY), raw.get(HOME_NAME_KEY)
+        home_id = ident if isinstance(ident, str) else ""
+        name = label if isinstance(label, str) else ""
+        return home_id, name
+    return "", ""
+
+
+def home_group_key(home_id: str, agent_npub: str) -> str:
+    """The key homes are grouped under: the opaque ``home.id``, else the agent npub."""
+    return home_id or agent_npub
 
 
 def _owners(content: dict[str, Any]) -> frozenset[str]:
@@ -112,10 +147,12 @@ def assemble(rumors: list[dict[str, Any]]) -> list[Snapshot]:
         if parsed is None:
             continue
         content, n, of, wakes = parsed
+        home_id, home_name = parse_home(content)
         snap = snapshots.setdefault(content["snapshot_id"], Snapshot(
             snapshot_id=content["snapshot_id"],
             taken_at=content["taken_at"],
-            home=str(content.get("home", "")),
+            home=home_name,
+            home_id=home_id,
             agent=content.get("agent") if isinstance(content.get("agent"), dict) else {},
             parts_of=of,
             owners=_owners(content),

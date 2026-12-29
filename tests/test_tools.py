@@ -31,8 +31,22 @@ def home(monkeypatch):
         assert agent_npub == agent.npub
         return HomeReader(agent_hex=agent.hex, reader_private_hex=operator.hex(), io=relays, sleep=no_sleep)
 
+    def reader_hex(agent_hex: str) -> HomeReader:
+        assert agent_hex == agent.hex
+        return HomeReader(agent_hex=agent.hex, reader_private_hex=operator.hex(), io=relays, sleep=no_sleep)
+
+    async def bootstrap() -> list[str]:
+        from tests.helpers import AGENT_RELAYS, BOOTSTRAP
+        return [*BOOTSTRAP, *AGENT_RELAYS]
+
+    relays.bootstrap = bootstrap  # type: ignore[method-assign]
     monkeypatch.setattr(server, "reader", reader)
+    monkeypatch.setattr(server, "reader_hex", reader_hex)
+    monkeypatch.setattr(server, "relay_io", lambda: relays)
+    monkeypatch.setattr(server, "operator_nsec", lambda: operator.hex())
     monkeypatch.setattr(server.runtime, "operator_npub", lambda: operator.public_key.bech32())
+    from homedata_mcp.homes import forget_scan_cache
+    forget_scan_cache()
     return agent
 
 

@@ -12,6 +12,10 @@ from homedata_mcp.homes import MemoryHomes, forget_scan_cache, publishing
 from homedata_mcp.reader import HomeReader
 from tests.helpers import AGENT_RELAYS, FakeAgent, FakeRelays, example, iso
 from tests.test_tools import OWNER, OWNER_NPUB, STRANGER, STRANGER_NPUB, _call
+from tests.test_tools import ledger as _ledger
+
+# Re-export the Tollbooth ledger stand-in so metered unify tests can charge.
+ledger = _ledger
 
 
 @pytest.fixture
@@ -42,10 +46,15 @@ def office(monkeypatch):
         agent = agents[agent_npub]
         return HomeReader(agent_hex=agent.hex, reader_private_hex=operator.hex(), io=relays, sleep=no_sleep)
 
+    def reader_hex(agent_hex: str) -> HomeReader:
+        agent = next(a for a in agents.values() if a.hex == agent_hex)
+        return HomeReader(agent_hex=agent.hex, reader_private_hex=operator.hex(), io=relays, sleep=no_sleep)
+
     async def proven(_npub: str):
         return None
 
     monkeypatch.setattr(server, "reader", reader)
+    monkeypatch.setattr(server, "reader_hex", reader_hex)
     monkeypatch.setattr(server, "relay_io", lambda: relays)
     monkeypatch.setattr(server, "operator_nsec", lambda: operator.hex())
     monkeypatch.setattr(server, "homes_store", lambda: store)
@@ -190,6 +199,57 @@ async def test_a_home_whose_wraps_never_reach_discovery_relays_is_not_listed_unt
     assert listed["homes"][0]["registered"] is True
     assert listed["homes"][0]["owned"] is False
     assert listed["homes"][0]["home"] == ""
+
+
+def _with_home(snapshot_id: str, home_id: str, name: str, taken_at: str | None = None) -> dict:
+    content = example(snapshot_id, taken_at)
+    content["home"] = {"id": home_id, "name": name}
+    return content
+
+
+async def test_two_agents_with_the_same_home_id_unify(office, ledger):
+    farm, barn, _, _ = office
+    barn.owners = [OWNER.public_key.hex()]
+    now = int(time.time())
+    farm.publish(_with_home("mac", "home-farm", "Farmhouse", iso(now - 60)), created_at=now - 60)
+    barn.publish(_with_home("ipad", "home-farm", "Farmhouse", iso(now)), created_at=now)
+    listed = await _call("my_homes", npub=OWNER_NPUB)
+    assert listed["total"] == 1
+    [home] = listed["homes"]
+    assert home["home_id"] == "home-farm" and home["home"] == "Farmhouse"
+    assert set(home["agent_npubs"]) == {farm.npub, barn.npub}
+    latest = await _call("latest_snapshot", home_id="home-farm", npub=OWNER_NPUB)
+    assert latest["snapshot_id"] == "ipad"
+    history = await _call("snapshot_history", home_id="home-farm", npub=OWNER_NPUB)
+    assert history["snapshots"] == 2 and history["home_id"] == "home-farm"
+    live = await _call("live_snapshot", home_id="home-farm", wait_seconds=2, npub=OWNER_NPUB)
+    assert live.get("success") is not False and live["snapshot_id"] not in {"mac", "ipad"}
+
+
+async def test_one_agent_with_two_home_ids_stays_two_homes(office, ledger):
+    farm, _, _, _ = office
+    farm.publish(_with_home("a", "home-a", "Farmhouse"))
+    farm.publish(_with_home("b", "home-b", "Barn"))
+    listed = await _call("my_homes", npub=OWNER_NPUB)
+    assert listed["total"] == 2
+    assert {h["home_id"] for h in listed["homes"]} == {"home-a", "home-b"}
+    latest = await _call("latest_snapshot", home_id="home-b", npub=OWNER_NPUB)
+    assert latest["snapshot_id"] == "b" and latest["home"] == "Barn"
+    refused = await _call("latest_snapshot", agent_npub=farm.npub, npub=OWNER_NPUB)
+    assert refused["success"] is False and "home_id" in refused["error"]
+
+
+async def test_snapshots_without_a_home_id_fall_back_to_the_agent_npub(office, ledger):
+    farm, barn, _, _ = office
+    barn.owners = [OWNER.public_key.hex()]
+    farm.publish(example("farm"))
+    barn.publish({**example("barn"), "home": "Barn"})
+    listed = await _call("my_homes", npub=OWNER_NPUB)
+    assert listed["total"] == 2
+    assert {h["key"] for h in listed["homes"]} == {farm.npub, barn.npub}
+    assert all(h["home_id"] == "" for h in listed["homes"])
+    latest = await _call("latest_snapshot", agent_npub=farm.npub, npub=OWNER_NPUB)
+    assert latest["snapshot_id"] == "farm" and latest["home_id"] == ""
 
 
 def test_publishing_matches_the_status_pulse():

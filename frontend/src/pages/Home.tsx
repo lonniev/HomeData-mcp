@@ -29,7 +29,7 @@ export default function Home() {
   const t = useT();
   const [, zone] = useTimezone();
   const { selected, loading: homesLoading } = useHomes();
-  const agent = selected?.agent_npub ?? "";
+  const agent = selected ? (selected.key || selected.home_id || selected.agent_npub) : "";
   const [snap, setSnap] = useState<Snapshot | null>(kept?.agent === agent ? kept.snap : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ title: string; hint?: string } | null>(null);
@@ -53,7 +53,7 @@ export default function Home() {
     setBusy(true);
     setError(null);
     try {
-      const next = await how(agent);
+      const next = await how(selected!);
       kept = { agent, snap: next };
       setSnap(next);
     } catch (e) {

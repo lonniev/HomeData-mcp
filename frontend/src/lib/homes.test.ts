@@ -12,7 +12,9 @@ describe("the selected home", () => {
     expect(storedHome()).toBe("");
     saveHome(TEST_AGENT);
     expect(storedHome()).toBe(TEST_AGENT);
-    saveHome("not-an-npub");
+    saveHome("home-farm");
+    expect(storedHome()).toBe("home-farm");
+    saveHome("not a key");
     expect(storedHome()).toBe("");
   });
 });

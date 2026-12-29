@@ -115,7 +115,11 @@ export interface History extends Refusal {
 }
 
 export interface HomeSummary {
+  /** Grouping key: ``home.id`` when the snapshot has one, else the agent npub. */
+  key: string;
+  home_id: string;
   agent_npub: string;
+  agent_npubs?: string[];
   label: string;
   home: string;
   nip05: string;
@@ -175,22 +179,26 @@ export async function renameHome(agent: string, label: string): Promise<Refusal>
 /** How far back "latest" looks: a day, so a stalled agent still shows its last snapshot. */
 const LATEST_WITHIN_HOURS = 24;
 
-export async function latestSnapshot(agent: string): Promise<Snapshot> {
+function homeArgs(home: { home_id?: string; agent_npub: string }): Record<string, string> {
+  return home.home_id ? { home_id: home.home_id, agent_npub: home.agent_npub } : { agent_npub: home.agent_npub };
+}
+
+export async function latestSnapshot(home: { home_id?: string; agent_npub: string }): Promise<Snapshot> {
   return refuse(
-    await callTool<Snapshot>("latest_snapshot", { agent_npub: agent, within_hours: LATEST_WITHIN_HOURS }),
+    await callTool<Snapshot>("latest_snapshot", { ...homeArgs(home), within_hours: LATEST_WITHIN_HOURS }),
     "latest_snapshot",
   );
 }
 
-export async function liveSnapshot(agent: string): Promise<Snapshot> {
+export async function liveSnapshot(home: { home_id?: string; agent_npub: string }): Promise<Snapshot> {
   return refuse(
-    await callTool<Snapshot>("live_snapshot", { agent_npub: agent, wait_seconds: 30 }, { timeoutMs: 60_000 }),
+    await callTool<Snapshot>("live_snapshot", { ...homeArgs(home), wait_seconds: 30 }, { timeoutMs: 60_000 }),
     "live_snapshot",
   );
 }
 
-export async function snapshotHistory(agent: string): Promise<History> {
-  return refuse(await callTool<History>("snapshot_history", { agent_npub: agent }, { timeoutMs: 60_000 }), "snapshot_history");
+export async function snapshotHistory(home: { home_id?: string; agent_npub: string }): Promise<History> {
+  return refuse(await callTool<History>("snapshot_history", homeArgs(home), { timeoutMs: 60_000 }), "snapshot_history");
 }
 
 /** The fare for a metered tool in sats; null when unreadable (show no price rather than invent one). */

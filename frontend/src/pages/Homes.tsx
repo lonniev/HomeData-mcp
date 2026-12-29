@@ -8,7 +8,7 @@ import { NpubField, useTimezone } from "@tollbooth-dpyc/web/react";
 import EmptyHomes from "../components/EmptyHomes.tsx";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import ReadError from "../components/ReadError.tsx";
-import { useHomes } from "../lib/homes.ts";
+import { homeKey, useHomes } from "../lib/homes.ts";
 import { addHome, removeHome, renameHome } from "../lib/mcp.ts";
 import { ago, when } from "../lib/time.ts";
 import { useT } from "../i18n/index.ts";
@@ -105,12 +105,12 @@ export default function Homes() {
       <ul className="grid gap-2">
         {homes.map((h) => {
           const seen = h.last_snapshot_at ? Math.floor(Date.parse(h.last_snapshot_at) / 1000) : undefined;
-          const on = selected?.agent_npub === h.agent_npub;
+          const on = selected ? homeKey(selected) === homeKey(h) : false;
           return (
-            <li key={h.agent_npub} className={`card grid gap-2 p-4 ${on ? "border-[var(--tb-accent)]" : ""}`}>
+            <li key={homeKey(h)} className={`card grid gap-2 p-4 ${on ? "border-[var(--tb-accent)]" : ""}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${DOT[h.publishing] ?? DOT.silent}`} aria-hidden />
-                <button type="button" className="mr-auto min-w-0 truncate text-left font-semibold" onClick={() => select(h.agent_npub)}>
+                <button type="button" className="mr-auto min-w-0 truncate text-left font-semibold" onClick={() => select(homeKey(h))}>
                   {h.label || h.home || t("homes.unnamed")}
                 </button>
                 <span className="muted text-sm">{t(`pulse.${h.publishing}`)}</span>
@@ -135,7 +135,7 @@ export default function Homes() {
                 </p>
               </div>
               {!h.owned && <p className="muted text-sm">{t("homes.notOwner")}</p>}
-              {renaming === h.agent_npub ? (
+              {renaming === homeKey(h) ? (
                 <div className="flex flex-wrap gap-2">
                   <input className="field max-w-xs" value={renameTo} onChange={(e) => setRenameTo(e.target.value)} aria-label={t("homes.label")} />
                   <button
@@ -158,7 +158,7 @@ export default function Homes() {
                     type="button"
                     className="chip"
                     onClick={() => {
-                      setRenaming(h.agent_npub);
+                      setRenaming(homeKey(h));
                       setRenameTo(h.label);
                     }}
                   >

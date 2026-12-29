@@ -4,19 +4,27 @@
  */
 
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { isNpub } from "@tollbooth-dpyc/web";
 import { useAppShell } from "@tollbooth-dpyc/web/react";
 import { myHomes, type HomeSummary } from "./mcp.ts";
 
 const KEY = "homedata.home";
 
-export function storedHome(): string {
-  const saved = globalThis.localStorage?.getItem(KEY) ?? "";
-  return isNpub(saved) ? saved : "";
+/** A home key is an opaque ``home.id`` or, for older snapshots, an agent npub. */
+export function isHomeKey(value: string): boolean {
+  return value.length > 0 && value.length <= 256 && !/\s/.test(value);
 }
 
-export function saveHome(npub: string) {
-  if (isNpub(npub)) globalThis.localStorage?.setItem(KEY, npub);
+export function homeKey(home: { key?: string; home_id?: string; agent_npub: string }): string {
+  return home.key || home.home_id || home.agent_npub;
+}
+
+export function storedHome(): string {
+  const saved = globalThis.localStorage?.getItem(KEY) ?? "";
+  return isHomeKey(saved) ? saved : "";
+}
+
+export function saveHome(key: string) {
+  if (isHomeKey(key)) globalThis.localStorage?.setItem(KEY, key);
   else globalThis.localStorage?.removeItem(KEY);
 }
 
@@ -25,14 +33,14 @@ export interface HomesState {
   selected: HomeSummary | null;
   loading: boolean;
   error: boolean;
-  select: (npub: string) => void;
+  select: (key: string) => void;
   reload: () => Promise<void>;
 }
 
 const HomesContext = createContext<HomesState | null>(null);
 
 function pick(homes: HomeSummary[], wanted: string): HomeSummary | null {
-  return homes.find((h) => h.agent_npub === wanted) ?? homes[0] ?? null;
+  return homes.find((h) => homeKey(h) === wanted) ?? homes[0] ?? null;
 }
 
 export function HomesProvider({ children }: { children: ReactNode }) {
@@ -68,13 +76,13 @@ export function HomesProvider({ children }: { children: ReactNode }) {
   const selected = useMemo(() => pick(homes, wanted), [homes, wanted]);
 
   useEffect(() => {
-    if (selected) saveHome(selected.agent_npub);
+    if (selected) saveHome(homeKey(selected));
   }, [selected]);
 
-  const select = useCallback((npub: string) => {
-    if (!isNpub(npub)) return;
-    setWanted(npub);
-    saveHome(npub);
+  const select = useCallback((key: string) => {
+    if (!isHomeKey(key)) return;
+    setWanted(key);
+    saveHome(key);
   }, []);
 
   const value = useMemo<HomesState>(

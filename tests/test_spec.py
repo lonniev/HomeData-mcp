@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import json
 
-from homedata_mcp.spec import SNAPSHOT_KIND, assemble, device_summary, epoch, in_room, series, typical_gap
+from homedata_mcp.spec import (
+    SNAPSHOT_KIND,
+    assemble,
+    device_summary,
+    epoch,
+    home_group_key,
+    in_room,
+    parse_home,
+    series,
+    typical_gap,
+)
 from tests.helpers import EXAMPLE, example
 
 
@@ -17,7 +27,7 @@ def _rumor(content, part=("1", "1"), version="1", wakes=(), kind=SNAPSHOT_KIND):
 def test_the_spec_example_is_one_complete_snapshot():
     [snap] = assemble([_rumor(EXAMPLE)])
     out = snap.as_dict()
-    assert out["home"] == "Farmhouse" and out["complete"] and out["parts_missing"] == []
+    assert out["home"] == "Farmhouse" and out["home_id"] == "" and out["complete"] and out["parts_missing"] == []
     assert [d["accessory"] for d in out["devices"]] == ["Mudroom Sensor", "Barn Door"]
     assert out["devices"][1]["readings"][0]["value"] == 1
 
@@ -52,6 +62,17 @@ def test_what_is_not_a_v1_snapshot_is_skipped():
         {"kind": SNAPSHOT_KIND, "tags": "nope", "content": json.dumps(EXAMPLE)},
     ]
     assert assemble(junk) == []
+
+
+def test_home_object_keeps_an_opaque_id_and_a_string_home_has_none():
+    assert parse_home({"home": {"id": "not-a-uuid", "name": "Farmhouse"}}) == ("not-a-uuid", "Farmhouse")
+    assert parse_home({"home": "Farmhouse"}) == ("", "Farmhouse")
+    assert parse_home({"home": {"name": "Farmhouse"}}) == ("", "Farmhouse")
+    assert parse_home({"home_id": "ignored", "home": "Farmhouse"}) == ("", "Farmhouse")
+    assert home_group_key("abc", "npub1agent") == "abc"
+    assert home_group_key("", "npub1agent") == "npub1agent"
+    [snap] = assemble([_rumor(example() | {"home": {"id": "home-1", "name": "Farmhouse"}})])
+    assert snap.home_id == "home-1" and snap.home == "Farmhouse"
 
 
 def test_owners_come_from_the_content_in_lower_case():

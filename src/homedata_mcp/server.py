@@ -15,6 +15,7 @@ Run locally:
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 from collections.abc import Callable
@@ -44,6 +45,7 @@ from homedata_mcp.homes import (
     PAGE_DEFAULT,
     PropertyHomes,
     forget_scan_cache,
+    snapshots_for_home,
 )
 from homedata_mcp.homes import add_home as save_home
 from homedata_mcp.homes import list_homes as gather_homes
@@ -311,9 +313,13 @@ def homes_store() -> PropertyHomes:
 
 
 def reader(agent_npub: str) -> HomeReader:
-    """A reader for one home, keyed by this operator's nsec."""
-    return HomeReader(agent_hex=npub_to_hex(agent_npub.strip()), reader_private_hex=operator_nsec(),
-                      io=relay_io())
+    """A reader for one agent, keyed by this operator's nsec."""
+    return reader_hex(npub_to_hex(agent_npub.strip()))
+
+
+def reader_hex(agent_hex: str) -> HomeReader:
+    """A reader for one agent hex, keyed by this operator's nsec."""
+    return HomeReader(agent_hex=agent_hex, reader_private_hex=operator_nsec(), io=relay_io())
 
 
 async def _proven(npub: str) -> dict[str, Any] | None:
@@ -336,17 +342,23 @@ def _for_owner(snaps: list[Snapshot], npub: str) -> Snapshot:
     return snaps[0]
 
 
-async def _owned(agent_npub: str, within_hours: float, npub: str) -> list[Snapshot]:
-    """The home's snapshots in the window, newest first, for one of its owners."""
+async def _owned(within_hours: float, npub: str, *, agent_npub: str = "", home_id: str = "") -> list[Snapshot]:
+    """The home's snapshots in the window, newest first, for one of its owners.
+
+    Snapshots that share a ``home.id`` are unified across agents. Older
+    snapshots with no home id stay grouped by agent npub.
+    """
     if not 0 < within_hours <= MAX_WITHIN_HOURS:
         raise ValueError(f"within_hours must be more than 0 and at most {MAX_WITHIN_HOURS:g}")
-    snaps = await reader(agent_npub).recent(within_hours * 3600)
+    snaps, _agents = await snapshots_for_home(
+        io=relay_io(), reader_private_hex=operator_nsec(),
+        home_id=home_id, agent_npub=agent_npub, within_seconds=within_hours * 3600)
     _for_owner(snaps, npub)
     return snaps
 
 
-async def _latest(agent_npub: str, within_hours: float, npub: str) -> Snapshot:
-    return (await _owned(agent_npub, within_hours, npub))[0]
+async def _latest(within_hours: float, npub: str, *, agent_npub: str = "", home_id: str = "") -> Snapshot:
+    return (await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id))[0]
 
 
 # ---------------------------------------------------------------------------
@@ -412,10 +424,12 @@ async def my_homes(limit: int = PAGE_DEFAULT, offset: int = 0, npub: PatronNpub 
     """The homes this patron owns, plus homes they saved.
 
     Free. Discovery opens the wraps addressed to this reader, groups them by
-    the agent that sealed them, and keeps a home only when its newest
-    snapshot names the caller as an owner. A saved home the caller does not
-    own is listed without its name or device count. Saving never grants a
-    read: every metered tool still checks the snapshot's owners.
+    the opaque ``home.id`` in each snapshot (or by the agent npub when that
+    id is absent), and keeps a home only when its newest snapshot names the
+    caller as an owner. Snapshots from several agents that carry the same
+    ``home.id`` are one home. A saved home the caller does not own is listed
+    without its name or device count. Saving never grants a read: every
+    metered tool still checks the snapshot's owners.
 
     Scan bound: wraps from the last 5 days on the bootstrap relays and the
     HomeData app's default relays, at most 3000 wraps, then each found
@@ -504,77 +518,94 @@ async def rename_home(agent_npub: str, label: str, npub: PatronNpub = "") -> dic
 
 @tool
 @runtime.paid_tool(LATEST_SNAPSHOT_UUID)
-async def latest_snapshot(agent_npub: str, within_hours: float = 1, npub: PatronNpub = "") -> dict[str, Any]:
+async def latest_snapshot(agent_npub: str = "", home_id: str = "", within_hours: float = 1,
+                          npub: PatronNpub = "") -> dict[str, Any]:
     """The newest whole-home snapshot: every device with its readings.
 
     Readings are HomeKit characteristics as the app saw them; each has a
     HAP ``characteristic_type``, a value, a unit and an ``observed_at``.
     Only the home's owners are served. Nothing found, or a caller who is not
-    an owner, costs nothing.
+    an owner, costs nothing. Snapshots from several agents that carry the
+    same ``home.id`` are one home; the newest across them is served.
 
     Args:
         agent_npub: The npub the HomeData app shows for its install.
+        home_id: The opaque ``home.id`` from the snapshot, when it has one.
         within_hours: How far back to look, up to 120 (5 days).
     """
-    return (await _latest(agent_npub, within_hours, npub)).as_dict()
+    return (await _latest(within_hours, npub, agent_npub=agent_npub, home_id=home_id)).as_dict()
 
 
 @tool
 @runtime.paid_tool(LIST_DEVICES_UUID)
-async def list_devices(agent_npub: str, room: str = "", within_hours: float = 1,
+async def list_devices(agent_npub: str = "", home_id: str = "", room: str = "", within_hours: float = 1,
                        npub: PatronNpub = "") -> dict[str, Any]:
     """The home's devices from the newest snapshot, without their readings:
     room, model, whether each is reachable, and its battery. Owners only.
 
     Args:
         agent_npub: The npub the HomeData app shows for its install.
+        home_id: The opaque ``home.id`` from the snapshot, when it has one.
         room: Only devices in this room (any case). Omit for all.
         within_hours: How far back to look for a snapshot, up to 120.
     """
-    snap = await _latest(agent_npub, within_hours, npub)
+    snap = await _latest(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
     return {"snapshot_id": snap.snapshot_id, "taken_at": snap.taken_at, "home": snap.home,
+            "home_id": snap.home_id,
             "devices": [device_summary(d) for d in in_room(snap.devices, room)]}
 
 
 @tool
 @runtime.paid_tool(SNAPSHOT_HISTORY_UUID)
-async def snapshot_history(agent_npub: str, within_hours: float = MAX_WITHIN_HOURS,
+async def snapshot_history(agent_npub: str = "", home_id: str = "", within_hours: float = MAX_WITHIN_HOURS,
                            npub: PatronNpub = "") -> dict[str, Any]:
     """Each device's numeric readings across the snapshots the relays still
     hold, for charting. Owners only; nothing found costs nothing.
 
     A series is one reading of one device, its points ``[epoch, value]``
     oldest first, at most 288 of them spread evenly. True/false readings
-    are 1/0; text readings are left out.
+    are 1/0; text readings are left out. Snapshots from several agents that
+    carry the same ``home.id`` are merged.
 
     Args:
         agent_npub: The npub the HomeData app shows for its install.
+        home_id: The opaque ``home.id`` from the snapshot, when it has one.
         within_hours: How far back to look, up to 120 (5 days).
     """
-    snaps = await _owned(agent_npub, within_hours, npub)
-    return {"home": snaps[0].home, "snapshots": len(snaps), "oldest_at": snaps[-1].taken_at,
+    snaps = await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
+    return {"home": snaps[0].home, "home_id": snaps[0].home_id, "snapshots": len(snaps),
+            "oldest_at": snaps[-1].taken_at,
             "newest_at": snaps[0].taken_at, "devices": series(snaps, HISTORY_POINTS)}
 
 
 @tool
 @metered(LIVE_SNAPSHOT_UUID)
-async def live_snapshot(agent_npub: str, wait_seconds: int = 30, npub: PatronNpub = "") -> dict[str, Any]:
+async def live_snapshot(agent_npub: str = "", home_id: str = "", wait_seconds: int = 30,
+                        npub: PatronNpub = "") -> dict[str, Any]:
     """Ask the HomeData app to read every accessory now, and return that
     snapshot. Owners only: the newest snapshot must name the caller before
     the app is woken. An app that does not answer in time costs nothing.
 
+    When several agents publish the same ``home.id``, each is asked and the
+    newest answer is served.
+
     Args:
         agent_npub: The npub the HomeData app shows for its install.
+        home_id: The opaque ``home.id`` from the snapshot, when it has one.
         wait_seconds: How long to wait for the answer, up to 60.
     """
     if not 0 < wait_seconds <= MAX_WAIT_SECONDS:
         raise ValueError(f"wait_seconds must be more than 0 and at most {MAX_WAIT_SECONDS}")
-    home = reader(agent_npub)
-    _for_owner(await home.recent(HISTORY_SECONDS, limit=OWNER_CHECK_WRAPS), npub)
-    snap = await home.wake(wait_seconds)
-    if snap is None:
+    snaps, agents = await snapshots_for_home(
+        io=relay_io(), reader_private_hex=operator_nsec(),
+        home_id=home_id, agent_npub=agent_npub, within_seconds=HISTORY_SECONDS)
+    _for_owner(snaps, npub)
+    answers = [snap for snap in await asyncio.gather(*(reader_hex(agent).wake(wait_seconds) for agent in agents))
+               if snap is not None]
+    if not answers:
         raise AppTimeout(f"the HomeData app did not answer; {NOT_RUNNING}")
-    return _for_owner([snap], npub).as_dict()
+    newest = max(answers, key=lambda s: s.taken_at)
+    return _for_owner([newest], npub).as_dict()
 
 
 def main() -> None:

@@ -22,7 +22,15 @@ from tollbooth.runtime import resolve_npub
 
 from homedata_mcp import giftwrap
 from homedata_mcp.reader import HomeReader, NoRelays, RelayIO
-from homedata_mcp.spec import HISTORY_SECONDS, SNAPSHOT_KIND, Snapshot, assemble, epoch, typical_gap
+from homedata_mcp.spec import (
+    HISTORY_SECONDS,
+    SNAPSHOT_KIND,
+    Snapshot,
+    assemble,
+    epoch,
+    home_group_key,
+    typical_gap,
+)
 
 #: Property-store row for one patron's saved homes. Not a declared patron
 #: property: ``get_my_properties`` will not list it.
@@ -241,6 +249,66 @@ def _owned_newest(snaps: list[Snapshot], owner_hex: str) -> Snapshot | None:
     return None
 
 
+def _newest_first(snaps: list[Snapshot]) -> list[Snapshot]:
+    return sorted(snaps, key=lambda s: epoch(s.taken_at), reverse=True)
+
+
+def group_by_home(by_agent: dict[str, list[Snapshot]]) -> dict[str, dict[str, Any]]:
+    """Unify snapshots that share a ``home.id``; fall back to the agent npub.
+
+    One agent that publishes two home ids yields two groups. Two agents that
+    publish the same home id yield one group. A snapshot with no home id
+    stays with its agent.
+    """
+    groups: dict[str, dict[str, Any]] = {}
+    for agent_hex, snaps in by_agent.items():
+        agent_npub = hex_to_npub(agent_hex)
+        for snap in snaps:
+            key = home_group_key(snap.home_id, agent_npub)
+            group = groups.setdefault(key, {"key": key, "home_id": snap.home_id, "agents": {}, "snaps": []})
+            if snap.home_id:
+                group["home_id"] = snap.home_id
+            group["agents"].setdefault(agent_hex, [])
+            group["snaps"].append(snap)
+    for group in groups.values():
+        group["snaps"] = _newest_first(group["snaps"])
+        kept_agents: dict[str, list[Snapshot]] = {}
+        for agent_hex, snaps in by_agent.items():
+            kept = [s for s in snaps if home_group_key(s.home_id, hex_to_npub(agent_hex)) == group["key"]]
+            if kept:
+                kept_agents[agent_hex] = _newest_first(kept)
+        group["agents"] = kept_agents
+    return groups
+
+
+async def snapshots_for_home(*, io: RelayIO, reader_private_hex: str, home_id: str = "",
+                             agent_npub: str = "", within_seconds: float = HISTORY_SECONDS
+                             ) -> tuple[list[Snapshot], list[str]]:
+    """Snapshots of one home, newest first, and the agent hexes that published them."""
+    agent_npub = agent_npub.strip()
+    # home_id is opaque: compare it exactly, and do not rewrite it.
+    if not home_id and not agent_npub:
+        raise ValueError("home_id or agent_npub is required")
+    by_agent = await scan_snapshots(io, reader_private_hex, within_seconds=within_seconds)
+    if agent_npub and not home_id:
+        agent_hex = giftwrap_hex(resolve_agent(agent_npub))
+        snaps = by_agent.get(agent_hex) or []
+        if not snaps:
+            snaps = await HomeReader(agent_hex=agent_hex, reader_private_hex=reader_private_hex, io=io).recent(within_seconds)
+            by_agent = {**by_agent, agent_hex: snaps}
+        ids = {s.home_id for s in snaps if s.home_id}
+        if len(ids) > 1:
+            raise ValueError("this agent publishes more than one home; pass home_id")
+        home_id = next(iter(ids), "")
+        if not home_id:
+            return _newest_first(snaps), [agent_hex]
+    groups = group_by_home(by_agent)
+    group = groups.get(home_id)
+    if group is None:
+        return [], []
+    return group["snaps"], list(group["agents"])
+
+
 async def _home_from_agent(io: RelayIO, reader_private_hex: str, agent_npub: str,
                            owner_hex: str) -> tuple[list[Snapshot], Snapshot | None]:
     """Snapshots of one named agent, and the newest when the caller owns it."""
@@ -257,17 +325,22 @@ def giftwrap_hex(agent_npub: str) -> str:
     return npub_to_hex(agent_npub)
 
 
-async def describe_home(*, io: RelayIO, agent_hex: str, snaps: list[Snapshot],
+async def describe_home(*, io: RelayIO, agent_hexes: list[str], snaps: list[Snapshot],
                         owned: Snapshot | None, label: str, registered: bool,
-                        now: float) -> dict[str, Any]:
+                        now: float, home_id: str = "", key: str = "") -> dict[str, Any]:
     times = [epoch(s.taken_at) for s in snaps]
     newest = times[0] if times else None
     gap = typical_gap(times)
-    nip05 = await agent_nip05(io, agent_hex)
+    agent_hex = agent_hexes[0] if agent_hexes else ""
+    nip05 = await agent_nip05(io, agent_hex) if agent_hex else ""
     home_name = owned.home if owned else ""
-    short = label or home_name or (nip05.split("@")[0] if nip05 else hex_to_npub(agent_hex)[:12])
+    primary = hex_to_npub(agent_hex) if agent_hex else ""
+    short = label or home_name or (nip05.split("@")[0] if nip05 else (primary[:12] if primary else key[:12]))
     out: dict[str, Any] = {
-        "agent_npub": hex_to_npub(agent_hex),
+        "key": key or home_group_key(home_id, primary),
+        "home_id": home_id,
+        "agent_npub": primary,
+        "agent_npubs": [hex_to_npub(a) for a in agent_hexes],
         "label": short,
         "home": home_name,
         "nip05": nip05,
@@ -298,26 +371,33 @@ async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: 
     saved = await store.load(npub)
     saved_by = {row["agent_npub"]: row for row in saved}
 
+    groups = group_by_home(discovered)
     rows: dict[str, dict[str, Any]] = {}
-    for agent_hex, snaps in discovered.items():
-        owned = _owned_newest(snaps, owner_hex)
+    for key, group in groups.items():
+        owned = _owned_newest(group["snaps"], owner_hex)
         if owned is None:
             continue
-        agent_npub = hex_to_npub(agent_hex)
-        bookmark = saved_by.get(agent_npub)
-        rows[agent_npub] = await describe_home(
-            io=io, agent_hex=agent_hex, snaps=snaps, owned=owned,
-            label=(bookmark or {}).get("label", ""), registered=bookmark is not None, now=now)
+        agent_npubs = [hex_to_npub(a) for a in group["agents"]]
+        bookmark = next((saved_by[n] for n in agent_npubs if n in saved_by), None)
+        rows[key] = await describe_home(
+            io=io, agent_hexes=list(group["agents"]), snaps=group["snaps"], owned=owned,
+            label=(bookmark or {}).get("label", ""), registered=bookmark is not None, now=now,
+            home_id=group["home_id"], key=key)
 
     for bookmark in saved:
         agent_npub = bookmark["agent_npub"]
-        if agent_npub in rows:
+        if any(agent_npub in row["agent_npubs"] or row["key"] == agent_npub for row in rows.values()):
             continue
         snaps, owned = await _home_from_agent(io, reader_private_hex, agent_npub, owner_hex)
         agent_hex = giftwrap_hex(agent_npub)
-        rows[agent_npub] = await describe_home(
-            io=io, agent_hex=agent_hex, snaps=snaps, owned=owned,
-            label=bookmark.get("label", ""), registered=True, now=now)
+        home_id = snaps[0].home_id if snaps else ""
+        key = home_group_key(home_id, agent_npub)
+        if key in rows:
+            continue
+        rows[key] = await describe_home(
+            io=io, agent_hexes=[agent_hex], snaps=snaps, owned=owned,
+            label=bookmark.get("label", ""), registered=True, now=now,
+            home_id=home_id, key=key)
 
     ordered = sorted(rows.values(),
                      key=lambda r: (r["last_snapshot_at"] or "", r["label"]), reverse=True)
