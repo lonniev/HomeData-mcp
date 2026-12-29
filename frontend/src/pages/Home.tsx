@@ -7,6 +7,7 @@ import { useState } from "react";
 import { RefreshCw, Zap } from "lucide-react";
 import { useTimezone } from "@tollbooth-dpyc/web/react";
 import DeviceTile from "../components/DeviceTile.tsx";
+import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import PaidAction from "../components/PaidAction.tsx";
 import { useAgent } from "../lib/agent.ts";
 import { byRoom, saveTempUnit, storedTempUnit, type TempUnit } from "../lib/home.ts";
@@ -72,7 +73,7 @@ export default function Home() {
         </p>
       )}
       {snap && !snap.complete && <p className="card p-3 text-sm">{t("home.partial")}</p>}
-      {!snap && !error && <p className="card muted p-6 text-center text-sm">{busy ? t("app.loading") : t("home.empty")}</p>}
+      {!snap && !error && (busy ? <LoadingQuotes heading={t("home.loading")} /> : <p className="card muted p-6 text-center text-sm">{t("home.empty")}</p>)}
 
       {snap && (
         <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">

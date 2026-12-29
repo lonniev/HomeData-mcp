@@ -39,6 +39,24 @@ beforeEach(() => {
 });
 
 describe("Status", () => {
+  it("shows the quote scroller until the first read lands, then the live status", async () => {
+    let release!: (value: unknown) => void;
+    agentStatus.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    render(<MemoryRouter><Status /></MemoryRouter>);
+    expect(await screen.findByText("Reading the agent…")).toBeInTheDocument();
+    expect(screen.getByRole("blockquote")).toBeInTheDocument();
+    expect(screen.queryByText("Publishing")).not.toBeInTheDocument();
+    release({
+      relays: ["wss://relay.tollbooth-dpyc.org"],
+      snapshots: 1,
+      times: [now - 60],
+      typical_gap_seconds: 300,
+    });
+    expect(await screen.findByText("Publishing")).toBeInTheDocument();
+    expect(screen.queryByText("Reading the agent…")).not.toBeInTheDocument();
+    expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
+  });
+
   it("reads once, and shows the agent publishing with its relays ticked", async () => {
     const { container } = render(<MemoryRouter><Status /></MemoryRouter>);
     expect(await screen.findByText("Publishing")).toBeInTheDocument();
@@ -67,5 +85,13 @@ describe("Status", () => {
     expect(await screen.findByText("Silent")).toBeInTheDocument();
     expect(screen.getByText(/published no relay list/)).toBeInTheDocument();
     expect(container.querySelector(".pulse-silent")).not.toBeNull();
+  });
+
+  it("hands off to the error, not the scroller, when the service does not answer", async () => {
+    agentStatus.mockRejectedValue(new Error("relays timed out"));
+    render(<MemoryRouter><Status /></MemoryRouter>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("relays timed out");
+    expect(screen.queryByText("Reading the agent…")).not.toBeInTheDocument();
+    expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });
 });
