@@ -40,9 +40,11 @@ tables.
 | Tool | Price | What it does |
 |---|---|---|
 | `homedata_reader_identity` | free | The npub to allowlist in the app; given `agent_npub`, the home's relays |
+| `homedata_agent_status` | free | Whether the agent is publishing: snapshot times, typical gap, the relays holding the newest. No readings, devices or owners |
 | `homedata_latest_snapshot` | metered | The newest snapshot: every device with its readings |
 | `homedata_list_devices` | metered | Devices without readings, optionally in one room |
 | `homedata_live_snapshot` | metered | Ask the app to publish now and return that snapshot |
+| `homedata_snapshot_history` | metered | Each device's numeric readings across the five days the relays keep, for charts |
 
 The metered tools serve only the home's owners. A call that finds nothing,
 a caller who is not an owner, or a wake the app does not answer costs
@@ -84,7 +86,19 @@ uv run pytest
 The tests run an in-process agent and relays that follow SPEC.md and use the
 spec's own example snapshot.
 
-`frontend/` will hold the agent status page.
+The site in `frontend/` (Vite, React and `@tollbooth-dpyc/web`) is
+homedata.tollbooth-dpyc.com: a free Status page for any agent, and Home,
+History, Prices, Credits and Profile for the home's owners.
+
+```sh
+cd frontend
+npm ci
+npm run dev     # /mcp is proxied to the live operator
+npm run build   # tests, typecheck, bundle
+```
+
+A push to main that touches `frontend/` deploys it to the Cloudflare Pages
+project `homedata-app` through the shared DPYC workflow.
 
 <!-- dpyc-family -->
 ## Part of Tollbooth DPYC™

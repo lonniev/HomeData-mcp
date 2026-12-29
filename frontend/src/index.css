@@ -1,0 +1,216 @@
+@import "tailwindcss";
+@import "@tollbooth-dpyc/web/theme.css";
+@import "@tollbooth-dpyc/web/wallet.css";
+@import "@tollbooth-dpyc/web/price-sheet.css";
+@source "../node_modules/@tollbooth-dpyc/web/dist";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* The app icon's night: indigo sky, gold sensor glyphs, a red roof. */
+:root {
+  --tb-accent: #5a3bd0;
+  --tb-on-accent: #ffffff;
+  --tb-surface: #ffffff;
+  --tb-surface-2: #efebff;
+  --tb-ink: #1d1550;
+  --tb-muted: #5d5590;
+  --tb-line: #ddd6fa;
+  --tb-ok: #1f8a4c;
+  --hd-gold: #b9770e;
+  --hd-roof: #d42a33;
+  --page: #f6f4ff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --tb-accent: #f2b33d;
+    --tb-on-accent: #1d1300;
+    --tb-surface: #1c1550;
+    --tb-surface-2: #271e66;
+    --tb-ink: #efeaff;
+    --tb-muted: #b2a8d9;
+    --tb-line: #3a2f80;
+    --tb-ok: #4ade80;
+    --hd-gold: #f2b33d;
+    --hd-roof: #f0525a;
+    --page: #120d33;
+  }
+}
+
+:root[data-theme="dark"] {
+  --tb-accent: #f2b33d;
+  --tb-on-accent: #1d1300;
+  --tb-surface: #1c1550;
+  --tb-surface-2: #271e66;
+  --tb-ink: #efeaff;
+  --tb-muted: #b2a8d9;
+  --tb-line: #3a2f80;
+  --tb-ok: #4ade80;
+  --hd-gold: #f2b33d;
+  --hd-roof: #f0525a;
+  --page: #120d33;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--tb-ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@layer components {
+  .card {
+    border: 1px solid var(--tb-line);
+    border-radius: 1rem;
+    background: var(--tb-surface);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 2.5rem;
+    padding: 0.375rem 0.875rem;
+    border: 1px solid var(--tb-line);
+    border-radius: 9999px;
+    font-size: 0.875rem;
+    color: var(--tb-ink);
+    white-space: nowrap;
+  }
+  .chip:hover:not(:disabled) {
+    background: var(--tb-surface-2);
+  }
+  .chip:disabled {
+    opacity: 0.45;
+  }
+  .chip-on {
+    border-color: var(--tb-accent);
+    background: color-mix(in srgb, var(--tb-accent) 14%, var(--tb-surface));
+    color: var(--tb-accent);
+    font-weight: 600;
+  }
+  .chip-accent,
+  .chip-accent:hover:not(:disabled) {
+    border-color: var(--tb-accent);
+    background: var(--tb-accent);
+    color: var(--tb-on-accent);
+    font-weight: 600;
+  }
+  .chip-accent:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+  .field {
+    min-height: 2.5rem;
+    width: 100%;
+    padding: 0.375rem 0.75rem;
+    border: 1px solid var(--tb-line);
+    border-radius: 0.75rem;
+    background: var(--tb-surface);
+    color: var(--tb-ink);
+  }
+  .page {
+    width: 100%;
+    max-width: 72rem;
+    margin-inline: auto;
+    padding: 1rem 1rem 4.5rem;
+    overflow-x: clip;
+  }
+  .muted {
+    color: var(--tb-muted);
+  }
+  .label {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--tb-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  /* The night sky behind the agent's card, as on the app icon. */
+  .sky {
+    background:
+      radial-gradient(1px 1px at 12% 22%, #fff9 50%, transparent 51%),
+      radial-gradient(1px 1px at 68% 14%, #fff8 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 84% 38%, #fffa 50%, transparent 51%),
+      radial-gradient(1px 1px at 40% 8%, #fff7 50%, transparent 51%),
+      linear-gradient(160deg, #2a1f86 0%, #1b1460 55%, #120d33 100%);
+    color: #efeaff;
+    border-color: #3a2f80;
+  }
+  .sky .muted {
+    color: #c6bdf0;
+  }
+  .pulse {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: 4.5rem;
+    height: 4.5rem;
+    border-radius: 9999px;
+  }
+  .pulse::before,
+  .pulse::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+  }
+  .pulse::before {
+    opacity: 0.18;
+  }
+  .pulse::after {
+    inset: 1.35rem;
+    opacity: 1;
+    box-shadow: 0 0 18px currentColor;
+  }
+  .pulse-live {
+    color: #4ade80;
+  }
+  .pulse-live::before {
+    animation: hd-ring 2.4s ease-out infinite;
+  }
+  .pulse-late {
+    color: #f2b33d;
+  }
+  .pulse-silent {
+    color: #f0525a;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse-live::before {
+      animation: none;
+    }
+  }
+  .tile {
+    border: 1px solid var(--tb-line);
+    border-radius: 1rem;
+    background: var(--tb-surface);
+    padding: 0.75rem;
+    display: grid;
+    gap: 0.35rem;
+    align-content: start;
+    min-height: 7.25rem;
+  }
+  .tile-off {
+    opacity: 0.45;
+    filter: grayscale(0.6);
+  }
+}
+
+@keyframes hd-ring {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
