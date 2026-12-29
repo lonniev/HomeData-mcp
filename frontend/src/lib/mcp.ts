@@ -128,6 +128,18 @@ export interface HomeSummary {
   publishing: "live" | "late" | "silent";
   owned: boolean;
   registered: boolean;
+  /** Where the home's newest publisher runs, from its sealed snapshot; only for a caller it names. */
+  agent_location?: AgentLocation | null;
+}
+
+/** SPEC.md's `agent_location`: coordinates rounded to the owner's chosen precision. */
+export interface AgentLocation {
+  lat: number;
+  lon: number;
+  precision: "city" | "exact";
+  place: string | null;
+  /** ISO-8601: when the device located itself. */
+  at: string;
 }
 
 export interface HomesPage extends Refusal {

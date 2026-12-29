@@ -452,7 +452,10 @@ async def my_homes(limit: int = PAGE_DEFAULT, offset: int = 0, npub: PatronNpub 
     id is absent), and keeps a home only when its newest snapshot names the
     caller as an owner or a reader (``role``; ``owned`` is role == owner).
     ``agent_npub`` is the home's newest publisher and ``publishing`` the
-    home's pulse across its agents. Snapshots from several agents that carry the same
+    home's pulse across its agents. ``agent_location`` is where that publisher
+    runs, as its sealed snapshot says (None when the owner does not share it,
+    and for a saved home the snapshot does not name the caller); it never
+    leaves through the free ``agent_status``. Snapshots from several agents that carry the same
     ``home.id`` are one home. A saved home the caller does not own is listed
     without its name or device count. Saving never grants a read: every
     metered tool still checks the snapshot's owners.

@@ -112,6 +112,7 @@ export default function Status() {
           npub={agent}
           profile={seen?.pub?.profile ?? null}
           nip05Ok={seen?.nip05Ok ?? null}
+          location={session.signedIn ? selected?.agent_location : null}
           onChoose={session.signedIn ? undefined : chooseLookup}
         />
         <section className="card flex items-center gap-4 p-4 sm:p-5" aria-live="polite">

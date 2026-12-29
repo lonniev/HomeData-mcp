@@ -13,6 +13,7 @@ from homedata_mcp.spec import (
     in_room,
     merge_devices,
     parse_home,
+    parse_location,
     series,
     typical_gap,
 )
@@ -172,3 +173,30 @@ def test_series_are_thinned_evenly_and_keep_the_newest_point():
     points = series(snaps, 4)[0]["series"][0]["points"]
     assert [v for _, v in points] == [0.0, 3.0, 6.0, 9.0]
     assert len(series(snaps, 20)[0]["series"][0]["points"]) == 10
+
+
+def test_agent_location_is_read_from_the_snapshot():
+    [snap] = assemble([_rumor(EXAMPLE)])
+    assert snap.as_dict()["agent_location"] == {"lat": 44.3, "lon": -72.6, "precision": "city",
+                                                "place": "Montpelier, VT", "at": "2026-12-28T22:21:07Z"}
+
+
+def test_a_city_location_is_rounded_by_the_reader_too():
+    loc = parse_location({"agent_location": {"lat": 44.26012, "lon": -72.57539, "precision": "city",
+                                             "place": "  Montpelier, VT  ", "at": "2026-12-28T22:21:07Z"}})
+    assert loc == {"lat": 44.3, "lon": -72.6, "precision": "city", "place": "Montpelier, VT",
+                   "at": "2026-12-28T22:21:07Z"}
+    exact = parse_location({"agent_location": {"lat": 44.260123456, "lon": -72.575391, "precision": "exact",
+                                               "place": None, "at": "2026-12-28T22:21:07Z"}})
+    assert exact == {"lat": 44.26012, "lon": -72.57539, "precision": "exact", "place": None,
+                     "at": "2026-12-28T22:21:07Z"}
+
+
+def test_a_malformed_location_is_ignored_not_raised():
+    good = {"lat": 44.3, "lon": -72.6, "precision": "city", "place": "Montpelier, VT", "at": "2026-12-28T22:21:07Z"}
+    for bad in (None, "Montpelier", good | {"lat": 91}, good | {"lon": "x"}, good | {"lat": True},
+                good | {"precision": "off"}, good | {"at": "yesterday"}, good | {"at": 5}):
+        assert parse_location({"agent_location": bad}) is None
+    assert parse_location({}) is None
+    [snap] = assemble([_rumor(example() | {"agent_location": {"lat": "x"}})])
+    assert snap.location is None and snap.devices
