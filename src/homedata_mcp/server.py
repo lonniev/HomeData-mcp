@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -45,6 +46,8 @@ from homedata_mcp.homes import (
     PAGE_DEFAULT,
     PropertyHomes,
     forget_scan_cache,
+    freshness,
+    home_group_key,
     snapshots_for_home,
 )
 from homedata_mcp.homes import add_home as save_home
@@ -55,12 +58,15 @@ from homedata_mcp.reader import HomeReader
 from homedata_mcp.relays import NostrRelays
 from homedata_mcp.spec import (
     HISTORY_SECONDS,
+    OWNER,
+    READER,
     Snapshot,
     device_summary,
     epoch,
     in_room,
     merge_devices,
     series,
+    summarize,
     typical_gap,
 )
 
@@ -86,9 +92,13 @@ mcp = FastMCP(
         "## Tools\n"
         "homedata_reader_identity (free) names this reader's npub, which the "
         "app must allowlist. homedata_my_homes (free) lists the homes whose "
-        "snapshots name the caller as an owner, plus homes they saved. "
+        "snapshots name the caller as an owner or a reader, plus homes they saved. "
         "homedata_add_home, homedata_remove_home and homedata_rename_home "
         "(free) keep that saved list; saving a home never grants a read. "
+        "homedata_home_status (metered) is a home at a glance for its owners "
+        "and readers: freshness keyed to the home, its agents, device counts, "
+        "temperature and humidity ranges and open/detected states; only owners "
+        "also get device names. "
         "homedata_agent_status (free) says whether a "
         "home's agent is publishing: when, how often and on which relays, "
         "with no readings. The metered tools take the home's agent_npub: "
@@ -118,6 +128,7 @@ MY_HOMES_UUID = "bd6e49b0-62df-452f-9b1b-97c221f20a7b"
 ADD_HOME_UUID = "c3738ced-51f2-41d7-95cf-66c2efff205b"
 REMOVE_HOME_UUID = "40f62c87-1994-43fe-bac6-91424ba32cd4"
 RENAME_HOME_UUID = "f010e8df-5545-4a15-b2c5-f17859fa24ac"
+HOME_STATUS_UUID = "dcbd28b9-280d-4a2d-804e-9f1304fd0179"
 
 _DOMAIN_TOOLS = [
     ToolIdentity(
@@ -169,12 +180,20 @@ _DOMAIN_TOOLS = [
         intent="Return each device's numeric readings across the snapshots the relays still hold",
     ),
     ToolIdentity(
+        tool_id=HOME_STATUS_UUID,
+        capability="home_status",
+        category="read",
+        title="Home status",
+        behavior=READS_REMOTE,
+        intent="A home at a glance for its owners and readers: freshness, agents, counts, ranges and states",
+    ),
+    ToolIdentity(
         tool_id=MY_HOMES_UUID,
         capability="my_homes",
         category="free",
         title="My homes",
         behavior=READS_REMOTE,
-        intent="List the homes whose snapshots name the caller as an owner, plus homes they saved",
+        intent="List the homes whose snapshots name the caller as an owner or a reader, plus homes they saved",
     ),
     ToolIdentity(
         tool_id=ADD_HOME_UUID,
@@ -330,17 +349,25 @@ async def _proven(npub: str) -> dict[str, Any] | None:
     return await runtime.require_caller_proof(npub)
 
 
-def _for_owner(snaps: list[Snapshot], npub: str) -> Snapshot:
-    """The newest snapshot, when the caller is one of its owners; else ValueError, which refunds.
+def _newest_for(snaps: list[Snapshot], npub: str, roles: frozenset[str]) -> tuple[Snapshot, str]:
+    """The newest snapshot and the caller's role in it, when that role is in
+    ``roles``; else ValueError, which refunds.
 
-    The owners come from the newest snapshot, so removing an owner in the
+    Owners and readers come from the newest snapshot, so removing one in the
     app also stops that npub reading the older ones.
     """
     if not snaps:
         raise ValueError(f"no snapshot from this home in that time; {NOT_RUNNING}")
-    if npub_to_hex(npub) not in snaps[0].owners:
-        raise ValueError("this npub is not an owner of that home; add it to the owners in the HomeData app")
-    return snaps[0]
+    role = snaps[0].role_of(npub_to_hex(npub))
+    if role not in roles:
+        who = "an owner" if roles == {OWNER} else "an owner or a reader"
+        raise ValueError(f"this npub is not {who} of that home; add it in the HomeData app")
+    return snaps[0], role
+
+
+def _for_owner(snaps: list[Snapshot], npub: str) -> Snapshot:
+    """The newest snapshot, when the caller is one of its owners; else ValueError, which refunds."""
+    return _newest_for(snaps, npub, frozenset({OWNER}))[0]
 
 
 async def _owned(within_hours: float, npub: str, *, agent_npub: str = "", home_id: str = "") -> list[Snapshot]:
@@ -423,7 +450,9 @@ async def my_homes(limit: int = PAGE_DEFAULT, offset: int = 0, npub: PatronNpub 
     Free. Discovery opens the wraps addressed to this reader, groups them by
     the opaque ``home.id`` in each snapshot (or by the agent npub when that
     id is absent), and keeps a home only when its newest snapshot names the
-    caller as an owner. Snapshots from several agents that carry the same
+    caller as an owner or a reader (``role``; ``owned`` is role == owner).
+    ``agent_npub`` is the home's newest publisher and ``publishing`` the
+    home's pulse across its agents. Snapshots from several agents that carry the same
     ``home.id`` are one home. A saved home the caller does not own is listed
     without its name or device count. Saving never grants a read: every
     metered tool still checks the snapshot's owners.
@@ -442,7 +471,7 @@ async def my_homes(limit: int = PAGE_DEFAULT, offset: int = 0, npub: PatronNpub 
     try:
         return await gather_homes(
             io=relay_io(), reader_private_hex=operator_nsec(), store=homes_store(),
-            npub=npub, owner_hex=npub_to_hex(npub), limit=limit, offset=offset)
+            npub=npub, caller_hex=npub_to_hex(npub), limit=limit, offset=offset)
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
 
@@ -509,8 +538,41 @@ async def rename_home(agent_npub: str, label: str, npub: PatronNpub = "") -> dic
 
 
 # ---------------------------------------------------------------------------
-# Metered tools — each serves only the home's owners, as its snapshots name them
+# Metered tools — home_status serves the home's owners and readers; the rest
+# serve only its owners, as its snapshots name them
 # ---------------------------------------------------------------------------
+
+
+@tool
+@runtime.paid_tool(HOME_STATUS_UUID)
+async def home_status(home_id: str = "", agent_npub: str = "", npub: PatronNpub = "") -> dict[str, Any]:
+    """A home at a glance, for a status badge: is it publishing, and is anything wrong.
+
+    Served to the npubs the home's newest snapshot names as owners or
+    readers; nothing found, or anyone else, costs nothing. Freshness is the
+    home's, across every agent publishing its ``home.id``, timed by each
+    snapshot's own ``taken_at``: ``publishing`` is live, late or silent
+    for the best agent, and ``agents`` lists each one newest first. The
+    summary merges the newest snapshot of each agent (devices matched by
+    accessory and room): device counts, temperature and humidity ranges, and
+    how many contact, motion, occupancy, leak and smoke sensors are active.
+    Only owners get ``summary.attention``, the devices that need a look
+    by name and room. Looks back 5 days. A caller should cache the answer
+    for a few minutes rather than poll.
+
+    Args:
+        home_id: The opaque ``home.id`` from my_homes, when the home has one.
+        agent_npub: The agent's npub or NIP-05, for a home without an id.
+    """
+    snaps, agents = await snapshots_for_home(
+        io=relay_io(), reader_private_hex=operator_nsec(),
+        home_id=home_id, agent_npub=agent_npub, within_seconds=HISTORY_SECONDS)
+    newest, role = _newest_for(snaps, npub, frozenset({OWNER, READER}))
+    current = sorted((s[0] for s in agents.values()), key=lambda s: epoch(s.taken_at), reverse=True)
+    pulse = freshness(agents, time.time())
+    return {"key": home_group_key(newest.home_id, pulse["agents"][0]["agent_npub"]),
+            "home_id": newest.home_id, "home": newest.home, "role": role,
+            **pulse, "summary": summarize(merge_devices(current), names=role == OWNER)}
 
 
 @tool

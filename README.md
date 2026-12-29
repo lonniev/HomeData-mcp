@@ -24,18 +24,20 @@ still group by agent npub. The operator:
    in the window asked for (the agent's wraps carry their real time);
 3. opens each one and keeps it only when the seal is signed by that agent;
 4. joins the parts into snapshots; and
-5. serves the newest only when the caller's npub is in its `owners`.
+5. serves the newest only when the caller's npub is in its `owners`
+   (or, for `home_status` and `my_homes`, in its `readers`).
    Anyone else is refused, and the call is refunded.
 
-The owners come from the newest snapshot, so removing an owner in the app
-also stops that npub reading older snapshots.
+The owners and readers come from the newest snapshot, so removing one in
+the app also stops that npub reading older snapshots. A snapshot names its
+readers only when it carries `readers` (hex pubkeys, like `owners`).
 
 `my_homes` finds a patron's homes by opening the wraps addressed to this
 reader (the last 5 days, at most 3,000 wraps, on the bootstrap relays and
 the HomeData app's default relays, then each found agent's own NIP-65
 relays), grouping them by `home.id` when the snapshot carries
 `home: {id, name}`, and keeping those whose newest snapshot names the
-caller. `home.id` is an opaque string and is compared exactly. A bare-string
+caller as an owner or a reader (`role`). `home.id` is an opaque string and is compared exactly. A bare-string
 `home` is the older name-only form and has no id. When Latest or History
 combine agents of one home, devices match on accessory name and room,
 because `device_id` differs per agent. Saved
@@ -58,18 +60,22 @@ tables.
 | Tool | Price | What it does |
 |---|---|---|
 | `homedata_reader_identity` | free | The npub to allowlist in the app; given `agent_npub`, the home's relays |
-| `homedata_my_homes` | free | The caller's homes: discovered when a recent snapshot names them as an owner, plus homes they saved. Paginated |
+| `homedata_my_homes` | free | The caller's homes: discovered when a recent snapshot names them as an owner or a reader, plus homes they saved. Paginated |
 | `homedata_add_home` | free | Save a home by agent npub or NIP-05. Saving never grants a read |
 | `homedata_rename_home` | free | Set the short label for one of the caller's homes |
 | `homedata_remove_home` | free | Drop a saved home. A home whose snapshots still name the caller still appears |
 | `homedata_agent_status` | free | Whether the agent is publishing: snapshot times, typical gap, the relays holding the newest. No readings, devices or owners |
+| `homedata_home_status` | metered | A home at a glance for owners and readers: freshness across its agents, device counts, temperature and humidity ranges, active states. Device names only for owners |
 | `homedata_latest_snapshot` | metered | The newest snapshot: every device with its readings. Pass `home_id` or `agent_npub` |
 | `homedata_list_devices` | metered | Devices without readings, optionally in one room |
 | `homedata_live_snapshot` | metered | Ask the publishing agents now and return the newest answer |
 | `homedata_snapshot_history` | metered | Each device's numeric readings across the five days the relays keep, merged across agents that share a `home.id` |
 
-The metered tools serve only the home's owners. A call that finds nothing,
-a caller who is not an owner, or a wake the app does not answer costs
+`home_status` serves the home's owners and readers; the other metered tools
+serve only its owners. Freshness is the home's: each agent's pulse comes
+from its own `taken_at` times and typical gap, and the home takes the best,
+so a home whose publisher moves from the iPad to the Mac stays live. A call
+that finds nothing, a caller the snapshot does not name, or a wake the app does not answer costs
 nothing.
 The standard Tollbooth tools (balance, credits, npub proof and the rest) come
 from `register_standard_tools`.

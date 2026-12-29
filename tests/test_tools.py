@@ -87,7 +87,7 @@ def test_reads_are_metered_and_the_identity_is_free():
     assert categories == {"reader_identity": "free", "agent_status": "free", "my_homes": "free",
                           "add_home": "free", "remove_home": "free", "rename_home": "free",
                           "latest_snapshot": "read", "list_devices": "read", "live_snapshot": "read",
-                          "snapshot_history": "read"}
+                          "snapshot_history": "read", "home_status": "read"}
 
 
 async def test_reader_identity_names_the_npub_to_allowlist(home):

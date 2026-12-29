@@ -2,8 +2,8 @@
 
 The reader already receives every home's gift wraps. Discovery opens those
 wraps, groups them by the agent that sealed them, and keeps a home only when
-its newest snapshot names the caller as an owner. A saved bookmark never
-grants a read: owners still come from the snapshot.
+its newest snapshot names the caller as an owner or a reader. A saved
+bookmark never grants a read: owners and readers still come from the snapshot.
 
 Bookmarks live in the wheel's property store (``actor_properties``), keyed
 by patron npub. The declared patron properties cannot hold an npub list
@@ -24,6 +24,7 @@ from homedata_mcp import giftwrap
 from homedata_mcp.reader import HomeReader, NoRelays, RelayIO
 from homedata_mcp.spec import (
     HISTORY_SECONDS,
+    OWNER,
     SNAPSHOT_KIND,
     Snapshot,
     assemble,
@@ -76,6 +77,35 @@ def publishing(now: float, newest: int | None, gap: int | None) -> str:
     if age <= 6 * interval:
         return "late"
     return "silent"
+
+
+#: Pulses, best first.
+PULSES = ("live", "late", "silent")
+
+
+def freshness(agents: dict[str, list[Snapshot]], now: float) -> dict[str, Any]:
+    """How a home is publishing, keyed to the home rather than to one agent.
+
+    ``agents`` maps each agent hex to its snapshots of this home, newest
+    agent first and each list newest first. An agent's pulse comes from its
+    own ``taken_at`` times (inside the sealed rumor, never a wrap's
+    ``created_at``) and its own typical gap, so a Mac and an iPad publishing
+    one home do not halve each other's interval. The home takes the newest
+    time and the best pulse of any agent: a home whose publisher moves from
+    the iPad to the Mac stays live.
+    """
+    rows = []
+    for agent_hex, snaps in agents.items():
+        times = [epoch(s.taken_at) for s in snaps]
+        gap = typical_gap(times)
+        rows.append({"agent_npub": hex_to_npub(agent_hex),
+                     "platform": snaps[0].agent.get("platform"), "version": snaps[0].agent.get("version"),
+                     "last_snapshot_at": snaps[0].taken_at, "typical_gap_seconds": gap,
+                     "publishing": publishing(now, times[0], gap)})
+    best = min((PULSES.index(r["publishing"]) for r in rows), default=PULSES.index("silent"))
+    return {"last_snapshot_at": rows[0]["last_snapshot_at"] if rows else None,
+            "typical_gap_seconds": rows[0]["typical_gap_seconds"] if rows else None,
+            "publishing": PULSES[best], "agents": rows}
 
 
 def page_of(rows: list[dict[str, Any]], limit: int, offset: int) -> dict[str, Any]:
@@ -243,8 +273,9 @@ async def agent_nip05(io: RelayIO, agent_hex: str) -> str:
     return nip05.strip() if isinstance(nip05, str) else ""
 
 
-def _owned_newest(snaps: list[Snapshot], owner_hex: str) -> Snapshot | None:
-    if snaps and owner_hex in snaps[0].owners:
+def _readable_newest(snaps: list[Snapshot], caller_hex: str) -> Snapshot | None:
+    """The newest snapshot, when it names the caller as an owner or a reader."""
+    if snaps and snaps[0].role_of(caller_hex):
         return snaps[0]
     return None
 
@@ -277,14 +308,16 @@ def group_by_home(by_agent: dict[str, list[Snapshot]]) -> dict[str, dict[str, An
             kept = [s for s in snaps if home_group_key(s.home_id, hex_to_npub(agent_hex)) == group["key"]]
             if kept:
                 kept_agents[agent_hex] = _newest_first(kept)
-        group["agents"] = kept_agents
+        # Newest publisher first: it is the home's current agent.
+        group["agents"] = dict(sorted(kept_agents.items(),
+                                      key=lambda item: epoch(item[1][0].taken_at), reverse=True))
     return groups
 
 
 async def snapshots_for_home(*, io: RelayIO, reader_private_hex: str, home_id: str = "",
                              agent_npub: str = "", within_seconds: float = HISTORY_SECONDS
-                             ) -> tuple[list[Snapshot], list[str]]:
-    """Snapshots of one home, newest first, and the agent hexes that published them."""
+                             ) -> tuple[list[Snapshot], dict[str, list[Snapshot]]]:
+    """Snapshots of one home, newest first, and each publishing agent's own, newest agent first."""
     agent_npub = agent_npub.strip()
     # home_id is opaque: compare it exactly, and do not rewrite it.
     if not home_id and not agent_npub:
@@ -301,23 +334,24 @@ async def snapshots_for_home(*, io: RelayIO, reader_private_hex: str, home_id: s
             raise ValueError("this agent publishes more than one home; pass home_id")
         home_id = next(iter(ids), "")
         if not home_id:
-            return _newest_first(snaps), [agent_hex]
+            newest = _newest_first(snaps)
+            return newest, ({agent_hex: newest} if newest else {})
     groups = group_by_home(by_agent)
     group = groups.get(home_id)
     if group is None:
-        return [], []
-    return group["snaps"], list(group["agents"])
+        return [], {}
+    return group["snaps"], group["agents"]
 
 
 async def _home_from_agent(io: RelayIO, reader_private_hex: str, agent_npub: str,
-                           owner_hex: str) -> tuple[list[Snapshot], Snapshot | None]:
-    """Snapshots of one named agent, and the newest when the caller owns it."""
+                           caller_hex: str) -> tuple[list[Snapshot], Snapshot | None]:
+    """Snapshots of one named agent, and the newest when it names the caller."""
     try:
         snaps = await HomeReader(agent_hex=giftwrap_hex(agent_npub),
                                  reader_private_hex=reader_private_hex, io=io).recent(HISTORY_SECONDS)
     except (NoRelays, ValueError):
         return [], None
-    return snaps, _owned_newest(snaps, owner_hex)
+    return snaps, _readable_newest(snaps, caller_hex)
 
 
 def giftwrap_hex(agent_npub: str) -> str:
@@ -325,47 +359,39 @@ def giftwrap_hex(agent_npub: str) -> str:
     return npub_to_hex(agent_npub)
 
 
-async def describe_home(*, io: RelayIO, agent_hexes: list[str], snaps: list[Snapshot],
-                        owned: Snapshot | None, label: str, registered: bool,
-                        now: float, home_id: str = "", key: str = "") -> dict[str, Any]:
-    times = [epoch(s.taken_at) for s in snaps]
-    newest = times[0] if times else None
-    gap = typical_gap(times)
-    agent_hex = agent_hexes[0] if agent_hexes else ""
+async def describe_home(*, io: RelayIO, agents: dict[str, list[Snapshot]],
+                        readable: Snapshot | None, label: str, registered: bool,
+                        now: float, caller_hex: str, home_id: str = "", key: str = "") -> dict[str, Any]:
+    pulse = freshness(agents, now)
+    agent_hex = next(iter(agents), "")
     nip05 = await agent_nip05(io, agent_hex) if agent_hex else ""
-    home_name = owned.home if owned else ""
+    # A bookmark that does not name the caller: no home name and no device
+    # count, and last_snapshot_at only as a publishing time (as agent_status).
+    home_name = readable.home if readable else ""
+    role = readable.role_of(caller_hex) if readable else ""
     primary = hex_to_npub(agent_hex) if agent_hex else ""
     short = label or home_name or (nip05.split("@")[0] if nip05 else (primary[:12] if primary else key[:12]))
-    out: dict[str, Any] = {
+    return {
         "key": key or home_group_key(home_id, primary),
         "home_id": home_id,
         "agent_npub": primary,
-        "agent_npubs": [hex_to_npub(a) for a in agent_hexes],
+        "agent_npubs": [hex_to_npub(a) for a in agents],
         "label": short,
         "home": home_name,
         "nip05": nip05,
-        "last_snapshot_at": owned.taken_at if owned else (snaps[0].taken_at if snaps else None),
-        "device_count": len(owned.devices) if owned else None,
-        "publishing": publishing(now, newest, gap),
-        "owned": owned is not None,
+        "last_snapshot_at": pulse["last_snapshot_at"],
+        "device_count": len(readable.devices) if readable else None,
+        "publishing": pulse["publishing"],
+        "role": role,
+        "owned": role == OWNER,
         "registered": registered,
     }
-    if not owned:
-        # A bookmark the caller does not own: no home name, no device count,
-        # and last_snapshot_at only as a publishing time (same as agent_status).
-        out["home"] = ""
-        out["device_count"] = None
-        if snaps:
-            out["last_snapshot_at"] = snaps[0].taken_at
-        else:
-            out["last_snapshot_at"] = None
-    return out
 
 
 async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: str,
-                     owner_hex: str, limit: int = PAGE_DEFAULT, offset: int = 0,
+                     caller_hex: str, limit: int = PAGE_DEFAULT, offset: int = 0,
                      now: float | None = None) -> dict[str, Any]:
-    """Owned homes from discovery, merged with this patron's bookmarks."""
+    """Homes from discovery that name the caller as owner or reader, merged with their bookmarks."""
     now = time.time() if now is None else now
     discovered = await scan_snapshots(io, reader_private_hex)
     saved = await store.load(npub)
@@ -374,13 +400,13 @@ async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: 
     groups = group_by_home(discovered)
     rows: dict[str, dict[str, Any]] = {}
     for key, group in groups.items():
-        owned = _owned_newest(group["snaps"], owner_hex)
-        if owned is None:
+        readable = _readable_newest(group["snaps"], caller_hex)
+        if readable is None:
             continue
         agent_npubs = [hex_to_npub(a) for a in group["agents"]]
         bookmark = next((saved_by[n] for n in agent_npubs if n in saved_by), None)
         rows[key] = await describe_home(
-            io=io, agent_hexes=list(group["agents"]), snaps=group["snaps"], owned=owned,
+            io=io, agents=group["agents"], readable=readable, caller_hex=caller_hex,
             label=(bookmark or {}).get("label", ""), registered=bookmark is not None, now=now,
             home_id=group["home_id"], key=key)
 
@@ -388,14 +414,14 @@ async def list_homes(*, io: RelayIO, reader_private_hex: str, store: Any, npub: 
         agent_npub = bookmark["agent_npub"]
         if any(agent_npub in row["agent_npubs"] or row["key"] == agent_npub for row in rows.values()):
             continue
-        snaps, owned = await _home_from_agent(io, reader_private_hex, agent_npub, owner_hex)
+        snaps, readable = await _home_from_agent(io, reader_private_hex, agent_npub, caller_hex)
         agent_hex = giftwrap_hex(agent_npub)
         home_id = snaps[0].home_id if snaps else ""
         key = home_group_key(home_id, agent_npub)
         if key in rows:
             continue
         rows[key] = await describe_home(
-            io=io, agent_hexes=[agent_hex], snaps=snaps, owned=owned,
+            io=io, agents={agent_hex: snaps} if snaps else {}, readable=readable, caller_hex=caller_hex,
             label=bookmark.get("label", ""), registered=True, now=now,
             home_id=home_id, key=key)
 
