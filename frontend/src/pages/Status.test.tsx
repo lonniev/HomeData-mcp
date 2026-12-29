@@ -90,7 +90,8 @@ describe("Status", () => {
   it("hands off to the error, not the scroller, when the service does not answer", async () => {
     agentStatus.mockRejectedValue(new Error("relays timed out"));
     render(<MemoryRouter><Status /></MemoryRouter>);
-    expect(await screen.findByRole("alert")).toHaveTextContent("relays timed out");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The HomeData service did not answer.");
+    expect(screen.queryByText("relays timed out")).not.toBeInTheDocument();
     expect(screen.queryByText("Reading the agent…")).not.toBeInTheDocument();
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });

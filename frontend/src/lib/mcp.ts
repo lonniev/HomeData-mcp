@@ -17,10 +17,31 @@ export type PaidTool = keyof typeof TOOL_ID;
 interface Refusal {
   success?: boolean;
   error?: string;
+  error_code?: string;
+}
+
+/** A tool answered `{success: false}`. `error_code` is what the page branches on. */
+export class ToolRefusal extends Error {
+  readonly error_code?: string;
+  constructor(message: string, error_code?: string) {
+    super(message);
+    this.name = "ToolRefusal";
+    this.error_code = error_code;
+  }
+}
+
+export function errorCode(reason: unknown): string | undefined {
+  if (reason && typeof reason === "object" && "error_code" in reason) {
+    const code = (reason as { error_code?: unknown }).error_code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
 }
 
 function refuse<T extends Refusal>(answer: T, tool: string): T {
-  if (answer.success === false) throw new Error(redact(answer.error ?? `${tool} refused`));
+  if (answer.success === false) {
+    throw new ToolRefusal(redact(answer.error ?? `${tool} refused`), answer.error_code);
+  }
   return answer;
 }
 

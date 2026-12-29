@@ -6,17 +6,37 @@ const latestSnapshot = vi.fn();
 const liveSnapshot = vi.fn();
 const priceOf = vi.fn();
 
-vi.mock("../lib/mcp.ts", () => ({
+vi.mock("../lib/mcp.ts", async (real) => ({
+  ...(await real<object>()),
   latestSnapshot: (a: string) => latestSnapshot(a),
   liveSnapshot: (a: string) => liveSnapshot(a),
   priceOf: (t: string) => priceOf(t),
 }));
 
-const { default: Home } = await import("./Home.tsx");
+const { default: Home, forgetHomeSnapshot } = await import("./Home.tsx");
 const { registerHomeData } = await import("../i18n/index.ts");
 await registerHomeData();
 
+const nightHouse = {
+  snapshot_id: "s1",
+  taken_at: new Date().toISOString(),
+  home: "Night house",
+  complete: true,
+  parts_missing: [],
+  devices: [
+    {
+      device_id: "d1",
+      accessory: "Porch",
+      room: "Outside",
+      reachable: true,
+      battery: null,
+      readings: [],
+    },
+  ],
+};
+
 beforeEach(() => {
+  forgetHomeSnapshot();
   latestSnapshot.mockReset();
   liveSnapshot.mockReset();
   priceOf.mockReset().mockResolvedValue(2);
@@ -35,24 +55,41 @@ describe("Home", () => {
     expect(screen.getByRole("blockquote")).toBeInTheDocument();
     expect(screen.queryByText("Choose Latest or Read now to see the rooms.")).not.toBeInTheDocument();
 
-    release({
-      snapshot_id: "s1",
-      taken_at: new Date().toISOString(),
-      home: "Night house",
-      complete: true,
-      parts_missing: [],
-      devices: [],
-    });
+    release(nightHouse);
     expect(await screen.findByText("Night house")).toBeInTheDocument();
     expect(screen.queryByText("Reading the house…")).not.toBeInTheDocument();
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });
 
-  it("hands off to the error, not the scroller, when the read fails", async () => {
+  it("hands off to a friendly error, not the scroller or the raw refusal, when the read fails", async () => {
     latestSnapshot.mockRejectedValue(new Error("not an owner"));
     render(<MemoryRouter><Home /></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: /Latest/ }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("not an owner");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The house could not be read just now.");
+    expect(screen.queryByText("not an owner")).not.toBeInTheDocument();
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
+  });
+
+  it("maps app_timeout to a short banner and keeps the last snapshot", async () => {
+    latestSnapshot.mockResolvedValue(nightHouse);
+    liveSnapshot.mockRejectedValue(
+      Object.assign(new Error("the HomeData app did not answer; is the HomeData app running and is this reader on its allowlist?"), {
+        error_code: "app_timeout",
+      }),
+    );
+    render(<MemoryRouter><Home /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /Latest/ }));
+    expect(await screen.findByText("Night house")).toBeInTheDocument();
+    expect(screen.getByText("Porch")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Read now/ }));
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent("Your HomeData app didn't respond");
+    expect(banner).toHaveTextContent("Make sure the HomeData app is open on your Mac or iPad and this reader is on its allowlist.");
+    expect(screen.getByText("Night house")).toBeInTheDocument();
+    expect(screen.getByText("Porch")).toBeInTheDocument();
+    expect(screen.queryByText(/did not answer/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/tool_input_invalid/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/"success"/)).not.toBeInTheDocument();
   });
 });

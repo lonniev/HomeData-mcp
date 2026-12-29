@@ -12,6 +12,7 @@ import { InfoTip, RefreshButton, useAppShell, useTimezone } from "@tollbooth-dpy
 import AgentCard from "../components/AgentCard.tsx";
 import Fact from "../components/Fact.tsx";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
+import ReadError from "../components/ReadError.tsx";
 import RelayChips from "../components/RelayChips.tsx";
 import Rhythm from "../components/Rhythm.tsx";
 import { useAgent } from "../lib/agent.ts";
@@ -45,13 +46,13 @@ export default function Status() {
     const nip05 = shown?.profile?.nip05;
     setSeen({
       status: status.status === "fulfilled" ? status.value : null,
-      error: status.status === "rejected" ? String((status.reason as Error)?.message ?? status.reason) : null,
+      error: status.status === "rejected" ? t("status.error") : null,
       pub: shown,
       nip05Ok: nip05 ? await nip05Names(nip05, agent).catch(() => false) : null,
       at: Math.floor(Date.now() / 1000),
     });
     setBusy(false);
-  }, [agent]);
+  }, [agent, t]);
 
   useEffect(() => {
     void load();
@@ -91,11 +92,7 @@ export default function Status() {
         </section>
       </div>
 
-      {seen?.error && (
-        <p role="alert" className="card border-[var(--hd-roof)] p-3 text-sm">
-          {t("status.error", { error: seen.error })}
-        </p>
-      )}
+      {seen?.error && <ReadError title={seen.error} />}
       {status && status.relays.length === 0 && <p className="card p-3 text-sm">{t("status.noRelays")}</p>}
 
       <div className="grid gap-3 sm:grid-cols-3">

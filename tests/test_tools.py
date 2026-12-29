@@ -151,7 +151,19 @@ async def test_an_agent_that_never_answers_costs_nothing(home, ledger):
     home.publish(example("periodic"))
     home.answers_wakes = False
     out = await _call("live_snapshot", agent_npub=home.npub, wait_seconds=1, npub=OWNER_NPUB)
-    assert out["success"] is False and "did not answer" in out["error"]
+    assert out["success"] is False
+    assert out["error_code"] == server.APP_TIMEOUT
+    assert out["error_code"] != "tool_input_invalid"
+    assert "did not answer" in out["error"]
+    assert ledger["debits"] == [server.LIVE_SNAPSHOT_UUID]
+    assert ledger["refunds"] == [server.LIVE_SNAPSHOT_UUID]
+
+
+async def test_a_live_wait_outside_the_allowed_range_is_invalid_input(home, ledger):
+    home.publish(example("periodic"))
+    out = await _call("live_snapshot", agent_npub=home.npub, wait_seconds=0, npub=OWNER_NPUB)
+    assert out["success"] is False and out["error_code"] == "tool_input_invalid"
+    assert "wait_seconds" in out["error"]
     assert ledger["refunds"] == [server.LIVE_SNAPSHOT_UUID]
 
 

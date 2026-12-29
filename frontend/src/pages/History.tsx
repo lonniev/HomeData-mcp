@@ -8,6 +8,7 @@ import { ChartLine } from "lucide-react";
 import { useTimezone } from "@tollbooth-dpyc/web/react";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import PaidAction from "../components/PaidAction.tsx";
+import ReadError from "../components/ReadError.tsx";
 import Sparkline from "../components/Sparkline.tsx";
 import { readingText } from "../components/DeviceTile.tsx";
 import { useAgent } from "../lib/agent.ts";
@@ -17,6 +18,11 @@ import { when } from "../lib/time.ts";
 import { useT } from "../i18n/index.ts";
 
 let kept: { agent: string; past: Past } | null = null;
+
+/** Drop the visit's kept history so one test cannot leak into the next. */
+export function forgetHistory() {
+  kept = null;
+}
 
 const epoch = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
@@ -36,8 +42,8 @@ export default function History() {
       const next = await snapshotHistory(agent);
       kept = { agent, past: next };
       setPast(next);
-    } catch (e) {
-      setError((e as Error).message);
+    } catch {
+      setError(t("history.readFailed"));
     } finally {
       setBusy(false);
     }
@@ -60,11 +66,7 @@ export default function History() {
         <PaidAction tool="snapshot_history" label={t("history.load")} tip={t("history.loadTip")} icon={<ChartLine size={16} aria-hidden />} busy={busy} primary onRun={load} />
       </header>
 
-      {error && (
-        <p role="alert" className="card p-3 text-sm">
-          {error}
-        </p>
-      )}
+      {error && <ReadError title={error} />}
       {!past && !error && (busy ? <LoadingQuotes heading={t("history.loading")} /> : <p className="card muted p-6 text-center text-sm">{t("history.empty")}</p>)}
 
       {past && (

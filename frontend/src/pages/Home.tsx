@@ -9,14 +9,20 @@ import { useTimezone } from "@tollbooth-dpyc/web/react";
 import DeviceTile from "../components/DeviceTile.tsx";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import PaidAction from "../components/PaidAction.tsx";
+import ReadError from "../components/ReadError.tsx";
 import { useAgent } from "../lib/agent.ts";
 import { byRoom, saveTempUnit, storedTempUnit, type TempUnit } from "../lib/home.ts";
-import { latestSnapshot, liveSnapshot, type Snapshot } from "../lib/mcp.ts";
+import { errorCode, latestSnapshot, liveSnapshot, type Snapshot } from "../lib/mcp.ts";
 import { when } from "../lib/time.ts";
 import { useT } from "../i18n/index.ts";
 
 /** The last snapshot read this visit, so leaving the page and coming back costs nothing. */
 let kept: { agent: string; snap: Snapshot } | null = null;
+
+/** Drop the visit's kept snapshot so one test cannot leak into the next. */
+export function forgetHomeSnapshot() {
+  kept = null;
+}
 
 export default function Home() {
   const t = useT();
@@ -24,7 +30,7 @@ export default function Home() {
   const [agent] = useAgent();
   const [snap, setSnap] = useState<Snapshot | null>(kept?.agent === agent ? kept.snap : null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; hint?: string } | null>(null);
   const [temp, setTemp] = useState<TempUnit>(() => storedTempUnit(navigator.language));
 
   const read = (how: typeof latestSnapshot) => async () => {
@@ -35,7 +41,11 @@ export default function Home() {
       kept = { agent, snap: next };
       setSnap(next);
     } catch (e) {
-      setError((e as Error).message);
+      setError(
+        errorCode(e) === "app_timeout"
+          ? { title: t("home.appTimeout"), hint: t("home.appTimeoutHint") }
+          : { title: t("home.readFailed") },
+      );
     } finally {
       setBusy(false);
     }
@@ -67,11 +77,7 @@ export default function Home() {
         </span>
       </header>
 
-      {error && (
-        <p role="alert" className="card p-3 text-sm">
-          {error}
-        </p>
-      )}
+      {error && <ReadError title={error.title} hint={error.hint} />}
       {snap && !snap.complete && <p className="card p-3 text-sm">{t("home.partial")}</p>}
       {!snap && !error && (busy ? <LoadingQuotes heading={t("home.loading")} /> : <p className="card muted p-6 text-center text-sm">{t("home.empty")}</p>)}
 

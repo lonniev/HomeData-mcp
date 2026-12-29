@@ -15,11 +15,14 @@ Run locally:
 
 from __future__ import annotations
 
+import functools
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from fastmcp import FastMCP
 from mcp.types import Icon
+from tollbooth.constants import ErrorCode
 from tollbooth.credential_templates import CredentialTemplate, FieldSpec
 from tollbooth.credential_validators import validate_btcpay_creds
 from tollbooth.npub import npub_to_hex
@@ -195,6 +198,49 @@ OWNER_CHECK_WRAPS = 10
 NOT_RUNNING = "is the HomeData app running and is this reader on its allowlist?"
 #: Most points a history series carries: one every 25 minutes over 5 days.
 HISTORY_POINTS = 288
+#: The app was woken and did not publish in time. The wheel has no code for
+#: that: it maps every ValueError to tool_input_invalid, which this is not.
+APP_TIMEOUT = "app_timeout"
+
+
+class AppTimeout(Exception):
+    """The HomeData app did not answer a live wake before the wait ran out."""
+
+
+def metered(tool_id: str) -> Callable:
+    """Debit, refund on raise, and give a silent app its own error code.
+
+    ``paid_tool`` refunds any raise, then labels a ``ValueError`` as
+    ``tool_input_invalid``. A wake the app never answers is not bad input, so
+    the body raises :class:`AppTimeout` and this wrapper names it
+    ``app_timeout``. Input mistakes stay ``ValueError`` and keep
+    ``tool_input_invalid``. ``catch_errors=False`` lets those raises reach
+    here after the refund.
+    """
+
+    def decorator(fn: Callable) -> Callable:
+        paid = runtime.paid_tool(tool_id, catch_errors=False)(fn)
+
+        @functools.wraps(fn)
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await paid(*args, **kwargs)
+            except AppTimeout as exc:
+                return {"success": False, "error_code": APP_TIMEOUT, "error": str(exc)}
+            except ValueError as exc:
+                return {"success": False, "error_code": ErrorCode.TOOL_INPUT_INVALID, "error": str(exc)}
+            except Exception:
+                logger.exception("Tool %s failed", tool_id)
+                return {
+                    "success": False,
+                    "error_code": ErrorCode.TOOL_EXECUTION_FAILED,
+                    "error": "Tool execution failed. Check operator logs.",
+                }
+
+        wrapper._tool_id = tool_id  # type: ignore[attr-defined]
+        return wrapper
+
+    return decorator
 
 
 def reader(agent_npub: str) -> HomeReader:
@@ -350,7 +396,7 @@ async def snapshot_history(agent_npub: str, within_hours: float = MAX_WITHIN_HOU
 
 
 @tool
-@runtime.paid_tool(LIVE_SNAPSHOT_UUID)
+@metered(LIVE_SNAPSHOT_UUID)
 async def live_snapshot(agent_npub: str, wait_seconds: int = 30, npub: PatronNpub = "") -> dict[str, Any]:
     """Ask the HomeData app to read every accessory now, and return that
     snapshot. Owners only: the newest snapshot must name the caller before
@@ -366,7 +412,7 @@ async def live_snapshot(agent_npub: str, wait_seconds: int = 30, npub: PatronNpu
     _for_owner(await home.recent(HISTORY_SECONDS, limit=OWNER_CHECK_WRAPS), npub)
     snap = await home.wake(wait_seconds)
     if snap is None:
-        raise ValueError(f"the HomeData app did not answer; {NOT_RUNNING}")
+        raise AppTimeout(f"the HomeData app did not answer; {NOT_RUNNING}")
     return _for_owner([snap], npub).as_dict()
 
 
