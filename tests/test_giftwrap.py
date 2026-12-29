@@ -25,6 +25,7 @@ def _wrapped(author: PrivateKey = AUTHOR, to: PrivateKey = READER) -> tuple[dict
 def test_a_wrap_opens_to_the_same_rumor():
     inner, event = _wrapped()
     assert giftwrap.unwrap(event, READER.hex(), author_hex=AUTHOR.public_key.hex()) == inner
+    assert giftwrap.unwrap_any(event, READER.hex()) == (AUTHOR.public_key.hex(), inner)
 
 
 def test_relays_see_only_a_one_time_key_and_the_recipient():

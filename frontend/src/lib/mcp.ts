@@ -114,30 +114,91 @@ export interface History extends Refusal {
   devices: DeviceHistory[];
 }
 
+export interface HomeSummary {
+  /** Grouping key: ``home.id`` when the snapshot has one, else the agent npub. */
+  key: string;
+  home_id: string;
+  agent_npub: string;
+  agent_npubs?: string[];
+  label: string;
+  home: string;
+  nip05: string;
+  last_snapshot_at: string | null;
+  device_count: number | null;
+  publishing: "live" | "late" | "silent";
+  owned: boolean;
+  registered: boolean;
+}
+
+export interface HomesPage extends Refusal {
+  total: number;
+  limit: number;
+  offset: number;
+  homes: HomeSummary[];
+}
+
+export interface ReaderIdentity extends Refusal {
+  reader_npub: string;
+  spec?: string;
+}
+
 /** Free: whether the agent is publishing. One call per page view, or per Refresh. */
 export async function agentStatus(agent: string): Promise<AgentStatus> {
   return refuse(await callTool<AgentStatus>("agent_status", { agent_npub: agent }), "agent_status");
 }
 
+/** Free: this reader's npub, the one the HomeData app must allowlist. */
+export async function readerIdentity(): Promise<ReaderIdentity> {
+  return refuse(await callTool<ReaderIdentity>("reader_identity", {}), "reader_identity");
+}
+
+/** Free: the signed-in patron's homes, every page. */
+export async function myHomes(): Promise<HomesPage> {
+  const first = refuse(await callTool<HomesPage>("my_homes", { limit: 50, offset: 0 }), "my_homes");
+  const homes = [...first.homes];
+  while (homes.length < first.total) {
+    const next = refuse(await callTool<HomesPage>("my_homes", { limit: 50, offset: homes.length }), "my_homes");
+    if (!next.homes.length) break;
+    homes.push(...next.homes);
+  }
+  return { ...first, homes, limit: homes.length, offset: 0 };
+}
+
+export async function addHome(agent: string, label = ""): Promise<Refusal & { agent_npub: string; label: string }> {
+  return refuse(await callTool("add_home", { agent_npub: agent, label }), "add_home");
+}
+
+export async function removeHome(agent: string): Promise<Refusal> {
+  return refuse(await callTool("remove_home", { agent_npub: agent }), "remove_home");
+}
+
+export async function renameHome(agent: string, label: string): Promise<Refusal> {
+  return refuse(await callTool("rename_home", { agent_npub: agent, label }), "rename_home");
+}
+
 /** How far back "latest" looks: a day, so a stalled agent still shows its last snapshot. */
 const LATEST_WITHIN_HOURS = 24;
 
-export async function latestSnapshot(agent: string): Promise<Snapshot> {
+function homeArgs(home: { home_id?: string; agent_npub: string }): Record<string, string> {
+  return home.home_id ? { home_id: home.home_id, agent_npub: home.agent_npub } : { agent_npub: home.agent_npub };
+}
+
+export async function latestSnapshot(home: { home_id?: string; agent_npub: string }): Promise<Snapshot> {
   return refuse(
-    await callTool<Snapshot>("latest_snapshot", { agent_npub: agent, within_hours: LATEST_WITHIN_HOURS }),
+    await callTool<Snapshot>("latest_snapshot", { ...homeArgs(home), within_hours: LATEST_WITHIN_HOURS }),
     "latest_snapshot",
   );
 }
 
-export async function liveSnapshot(agent: string): Promise<Snapshot> {
+export async function liveSnapshot(home: { home_id?: string; agent_npub: string }): Promise<Snapshot> {
   return refuse(
-    await callTool<Snapshot>("live_snapshot", { agent_npub: agent, wait_seconds: 30 }, { timeoutMs: 60_000 }),
+    await callTool<Snapshot>("live_snapshot", { ...homeArgs(home), wait_seconds: 30 }, { timeoutMs: 60_000 }),
     "live_snapshot",
   );
 }
 
-export async function snapshotHistory(agent: string): Promise<History> {
-  return refuse(await callTool<History>("snapshot_history", { agent_npub: agent }, { timeoutMs: 60_000 }), "snapshot_history");
+export async function snapshotHistory(home: { home_id?: string; agent_npub: string }): Promise<History> {
+  return refuse(await callTool<History>("snapshot_history", homeArgs(home), { timeoutMs: 60_000 }), "snapshot_history");
 }
 
 /** The fare for a metered tool in sats; null when unreadable (show no price rather than invent one). */

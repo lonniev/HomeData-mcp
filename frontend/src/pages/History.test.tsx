@@ -5,9 +5,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const snapshotHistory = vi.fn();
 const priceOf = vi.fn();
 
+const TEST_AGENT = "npub1xunf43pukyqhp2lee67y9d77zgdxdccc85g42y659y27k6e9tkjs8q54v0";
+
 vi.mock("../lib/mcp.ts", () => ({
-  snapshotHistory: (a: string) => snapshotHistory(a),
+  snapshotHistory: (a: unknown) => snapshotHistory(a),
   priceOf: (t: string) => priceOf(t),
+}));
+vi.mock("../lib/homes.ts", () => ({
+  useHomes: () => ({
+    homes: [{ key: TEST_AGENT, home_id: "", agent_npub: TEST_AGENT, label: "Night house", home: "Night house", nip05: "", last_snapshot_at: null, device_count: 1, publishing: "live", owned: true, registered: false }],
+    selected: { key: TEST_AGENT, home_id: "", agent_npub: TEST_AGENT, label: "Night house", home: "Night house", nip05: "", last_snapshot_at: null, device_count: 1, publishing: "live", owned: true, registered: false },
+    loading: false,
+    error: false,
+    select: () => {},
+    reload: async () => {},
+  }),
 }));
 
 const { default: History, forgetHistory } = await import("./History.tsx");

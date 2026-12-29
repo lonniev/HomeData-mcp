@@ -17,7 +17,7 @@ export default function AgentCard({
   profile: AgentProfile | null;
   /** Whether the NIP-05's domain names this key; null until checked. */
   nip05Ok: boolean | null;
-  onChoose: (npub: string) => void;
+  onChoose?: (npub: string) => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -56,12 +56,14 @@ export default function AgentCard({
             <Copy size={13} aria-hidden />
             {copied ? t("status.copied") : t("status.copy")}
           </button>
-          <button type="button" onClick={() => setEditing((e) => !e)} className="muted inline-flex items-center gap-1 hover:text-white">
-            <Pencil size={13} aria-hidden />
-            {t("status.change")}
-          </button>
+          {onChoose && (
+            <button type="button" onClick={() => setEditing((e) => !e)} className="muted inline-flex items-center gap-1 hover:text-white">
+              <Pencil size={13} aria-hidden />
+              {t("status.change")}
+            </button>
+          )}
         </p>
-        {editing && (
+        {editing && onChoose && (
           <div className="mt-1 max-w-md rounded-xl bg-[var(--tb-surface)] p-2 text-[var(--tb-ink)]">
             <NpubField
               value=""

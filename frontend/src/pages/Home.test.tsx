@@ -6,11 +6,23 @@ const latestSnapshot = vi.fn();
 const liveSnapshot = vi.fn();
 const priceOf = vi.fn();
 
+const TEST_AGENT = "npub1xunf43pukyqhp2lee67y9d77zgdxdccc85g42y659y27k6e9tkjs8q54v0";
+
 vi.mock("../lib/mcp.ts", async (real) => ({
   ...(await real<object>()),
-  latestSnapshot: (a: string) => latestSnapshot(a),
-  liveSnapshot: (a: string) => liveSnapshot(a),
+  latestSnapshot: (a: unknown) => latestSnapshot(a),
+  liveSnapshot: (a: unknown) => liveSnapshot(a),
   priceOf: (t: string) => priceOf(t),
+}));
+vi.mock("../lib/homes.ts", () => ({
+  useHomes: () => ({
+    homes: [{ key: TEST_AGENT, home_id: "", agent_npub: TEST_AGENT, label: "Night house", home: "Night house", nip05: "", last_snapshot_at: null, device_count: 1, publishing: "live", owned: true, registered: false }],
+    selected: { key: TEST_AGENT, home_id: "", agent_npub: TEST_AGENT, label: "Night house", home: "Night house", nip05: "", last_snapshot_at: null, device_count: 1, publishing: "live", owned: true, registered: false },
+    loading: false,
+    error: false,
+    select: () => {},
+    reload: async () => {},
+  }),
 }));
 
 const { default: Home, forgetHomeSnapshot } = await import("./Home.tsx");

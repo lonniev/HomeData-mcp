@@ -3,15 +3,16 @@
  * relays still hold (up to five days). Owners only; read on request.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChartLine } from "lucide-react";
 import { useTimezone } from "@tollbooth-dpyc/web/react";
+import EmptyHomes from "../components/EmptyHomes.tsx";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import PaidAction from "../components/PaidAction.tsx";
 import ReadError from "../components/ReadError.tsx";
 import Sparkline from "../components/Sparkline.tsx";
 import { readingText } from "../components/DeviceTile.tsx";
-import { useAgent } from "../lib/agent.ts";
+import { useHomes } from "../lib/homes.ts";
 import { storedTempUnit } from "../lib/home.ts";
 import { snapshotHistory, type History as Past } from "../lib/mcp.ts";
 import { when } from "../lib/time.ts";
@@ -29,17 +30,32 @@ const epoch = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 export default function History() {
   const t = useT();
   const [, zone] = useTimezone();
-  const [agent] = useAgent();
+  const { selected, loading: homesLoading } = useHomes();
+  const agent = selected ? (selected.key || selected.home_id || selected.agent_npub) : "";
   const [past, setPast] = useState<Past | null>(kept?.agent === agent ? kept.past : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const temp = storedTempUnit(navigator.language);
 
+  useEffect(() => {
+    setPast(kept?.agent === agent ? kept.past : null);
+    setError(null);
+  }, [agent]);
+
+  if (homesLoading && !selected) {
+    return (
+      <div className="page">
+        <LoadingQuotes heading={t("homes.loading")} />
+      </div>
+    );
+  }
+  if (!agent) return <EmptyHomes />;
+
   const load = async () => {
     setBusy(true);
     setError(null);
     try {
-      const next = await snapshotHistory(agent);
+      const next = await snapshotHistory(selected!);
       kept = { agent, past: next };
       setPast(next);
     } catch {
@@ -73,7 +89,7 @@ export default function History() {
       {past && !busy && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {past.devices.map((d) => (
-            <section key={d.device_id} className="card grid content-start gap-2 p-3">
+            <section key={`${d.accessory}\t${d.room}`} className="card grid content-start gap-2 p-3">
               <h2 className="flex items-baseline justify-between gap-2">
                 <span className="truncate font-semibold">{d.accessory}</span>
                 <span className="muted shrink-0 text-xs">{d.room}</span>

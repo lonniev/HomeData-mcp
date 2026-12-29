@@ -13,9 +13,11 @@ The event format belongs to the publisher: see
 
 ## How it reads
 
-Nothing runs between calls. Each metered tool takes the home's
-`agent_npub` (the npub the app shows) and the caller's proven `npub`. The
-operator:
+Nothing runs between calls. Each metered tool takes the caller's proven
+`npub` and either the snapshot's opaque `home_id` (`home.id`) or an
+`agent_npub` (the npub the app shows). Snapshots from several agents that
+carry the same `home.id` are one home. Older snapshots with no `home.id`
+still group by agent npub. The operator:
 
 1. finds the agent's relays from the agent's NIP-65 relay list;
 2. asks those relays for the kind 1059 gift wraps addressed to its own npub
@@ -27,6 +29,20 @@ operator:
 
 The owners come from the newest snapshot, so removing an owner in the app
 also stops that npub reading older snapshots.
+
+`my_homes` finds a patron's homes by opening the wraps addressed to this
+reader (the last 5 days, at most 3,000 wraps, on the bootstrap relays and
+the HomeData app's default relays, then each found agent's own NIP-65
+relays), grouping them by `home.id` when the snapshot carries
+`home: {id, name}`, and keeping those whose newest snapshot names the
+caller. `home.id` is an opaque string and is compared exactly. A bare-string
+`home` is the older name-only form and has no id. When Latest or History
+combine agents of one home, devices match on accessory name and room,
+because `device_id` differs per agent. Saved
+homes live in the wheel's property store, keyed by patron npub. A saved
+home the caller does not own is listed without its name or device count.
+A peer MCP such as FolioSteward can call `my_homes` for a steward npub
+the same way: the answer is the homes that npub owns.
 
 For live data it first checks that the caller owns the home, then
 gift-wraps a kind 4361 wake to the agent and waits, up to 60 seconds, for
@@ -42,11 +58,15 @@ tables.
 | Tool | Price | What it does |
 |---|---|---|
 | `homedata_reader_identity` | free | The npub to allowlist in the app; given `agent_npub`, the home's relays |
+| `homedata_my_homes` | free | The caller's homes: discovered when a recent snapshot names them as an owner, plus homes they saved. Paginated |
+| `homedata_add_home` | free | Save a home by agent npub or NIP-05. Saving never grants a read |
+| `homedata_rename_home` | free | Set the short label for one of the caller's homes |
+| `homedata_remove_home` | free | Drop a saved home. A home whose snapshots still name the caller still appears |
 | `homedata_agent_status` | free | Whether the agent is publishing: snapshot times, typical gap, the relays holding the newest. No readings, devices or owners |
-| `homedata_latest_snapshot` | metered | The newest snapshot: every device with its readings |
+| `homedata_latest_snapshot` | metered | The newest snapshot: every device with its readings. Pass `home_id` or `agent_npub` |
 | `homedata_list_devices` | metered | Devices without readings, optionally in one room |
-| `homedata_live_snapshot` | metered | Ask the app to publish now and return that snapshot |
-| `homedata_snapshot_history` | metered | Each device's numeric readings across the five days the relays keep, for charts |
+| `homedata_live_snapshot` | metered | Ask the publishing agents now and return the newest answer |
+| `homedata_snapshot_history` | metered | Each device's numeric readings across the five days the relays keep, merged across agents that share a `home.id` |
 
 The metered tools serve only the home's owners. A call that finds nothing,
 a caller who is not an owner, or a wake the app does not answer costs
@@ -89,8 +109,10 @@ The tests run an in-process agent and relays that follow SPEC.md and use the
 spec's own example snapshot.
 
 The site in `frontend/` (Vite, React and `@tollbooth-dpyc/web`) is
-homedata.tollbooth-dpyc.com: a free Status page for any agent, and Home,
-History, Prices, Credits and Profile for the home's owners.
+homedata.tollbooth-dpyc.com: a free Status page, and Home, History, Homes,
+Prices, Credits and Profile for a signed-in owner. The header switches
+among the homes `my_homes` returns. A signed-in owner with no homes is
+shown how to install the HomeData app and which reader npub to allowlist.
 
 ```sh
 cd frontend

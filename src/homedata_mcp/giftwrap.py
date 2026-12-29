@@ -74,14 +74,20 @@ def _id_matches(inner: dict[str, Any]) -> bool:
         return False
 
 
-def unwrap(event: dict[str, Any], recipient_private_hex: str, *, author_hex: str) -> dict[str, Any]:
-    """The rumor inside a wrap, when ``author_hex`` sealed it; else Unreadable."""
+def unwrap_any(event: dict[str, Any], recipient_private_hex: str) -> tuple[str, dict[str, Any]]:
+    """``(author hex, rumor)`` inside a wrap addressed here; else Unreadable.
+
+    The seal names the author. Discovery uses this when the agent is not
+    known yet; a per-home read still checks that author against the npub
+    the caller named.
+    """
     try:
         seal = json.loads(nip44.decrypt(event["content"], recipient_private_hex, event["pubkey"]))
         if not isinstance(seal, dict) or seal.get("kind") != SEAL_KIND or not signed(seal):
             raise Unreadable("not a signed seal")
-        if seal["pubkey"] != author_hex:
-            raise Unreadable("sealed by someone else")
+        author_hex = seal.get("pubkey")
+        if not isinstance(author_hex, str) or not author_hex:
+            raise Unreadable("not a signed seal")
         inner = json.loads(nip44.decrypt(seal["content"], recipient_private_hex, author_hex))
     except Unreadable:
         raise
@@ -89,4 +95,12 @@ def unwrap(event: dict[str, Any], recipient_private_hex: str, *, author_hex: str
         raise Unreadable("cannot open this wrap") from exc
     if not isinstance(inner, dict) or inner.get("pubkey") != author_hex or not _id_matches(inner):
         raise Unreadable("rumor does not match its seal")
+    return author_hex, inner
+
+
+def unwrap(event: dict[str, Any], recipient_private_hex: str, *, author_hex: str) -> dict[str, Any]:
+    """The rumor inside a wrap, when ``author_hex`` sealed it; else Unreadable."""
+    author, inner = unwrap_any(event, recipient_private_hex)
+    if author != author_hex:
+        raise Unreadable("sealed by someone else")
     return inner
