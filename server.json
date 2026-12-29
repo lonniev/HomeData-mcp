@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.tollbooth-dpyc/homedata-mcp",
+  "title": "HomeData",
+  "description": "HomeData — read a home's Apple Home sensors from encrypted Nostr snapshots, on Tollbooth DPYC™",
+  "websiteUrl": "https://github.com/lonniev/HomeData-mcp",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/lonniev/HomeData-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://homedata-mcp.fastmcp.app/mcp"
+    }
+  ]
+}

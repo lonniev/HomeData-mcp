@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "snapshot_id": "d2ef82e2-345a-4b30-936b-4d558a6e4659",
+  "taken_at": "2026-12-28T23:20:00Z",
+  "home": "Farmhouse",
+  "agent": {"version": "0.1.0", "platform": "macCatalyst"},
+  "devices": [
+    {
+      "device_id": "850dcdf3-cee8-5ca6-bc33-8c85c0e720dc",
+      "accessory": "Mudroom Sensor",
+      "room": "Mudroom",
+      "manufacturer": "Eve Systems",
+      "model": "Eve Room",
+      "category": "00000004-0000-1000-8000-0026BB765291",
+      "reachable": true,
+      "battery": {"level": 82, "low": false, "charging": null},
+      "readings": [
+        {"service": "Temperature", "service_type": "0000008A-0000-1000-8000-0026BB765291",
+         "characteristic_type": "00000011-0000-1000-8000-0026BB765291", "name": "Current Temperature",
+         "value": 18.4, "format": "float", "unit": "°C", "observed_at": "2026-12-28T23:19:41Z"},
+        {"service": "Humidity", "service_type": "00000082-0000-1000-8000-0026BB765291",
+         "characteristic_type": "00000010-0000-1000-8000-0026BB765291", "name": "Current Relative Humidity",
+         "value": 41, "format": "float", "unit": "%", "observed_at": "2026-12-28T23:19:41Z"}
+      ]
+    },
+    {
+      "device_id": "147663f1-9fd0-540c-8600-db34fc9710be",
+      "accessory": "Barn Door",
+      "room": "Barn",
+      "manufacturer": "Aqara",
+      "model": "P2 Door and Window Sensor",
+      "category": "0000000A-0000-1000-8000-0026BB765291",
+      "reachable": false,
+      "battery": {"level": 9, "low": true, "charging": null},
+      "readings": [
+        {"service": "Barn Door", "service_type": "00000080-0000-1000-8000-0026BB765291",
+         "characteristic_type": "0000006A-0000-1000-8000-0026BB765291", "name": "Contact Sensor State",
+         "value": 1, "format": "uint8", "unit": null, "observed_at": "2026-12-28T21:02:13Z"}
+      ]
+    }
+  ]
+}

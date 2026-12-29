@@ -6,3 +6,4 @@ dist/
 .env
 .venv/
 *.tsbuildinfo
+*.egg-info/

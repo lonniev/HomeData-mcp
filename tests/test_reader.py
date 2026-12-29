@@ -1,0 +1,86 @@
+"""A reader against an in-process agent: relays from NIP-65, wraps, wakes."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from pynostr.key import PrivateKey
+
+from homedata_mcp import giftwrap
+from homedata_mcp.reader import HomeReader, NoRelays
+from homedata_mcp.spec import WAKE_KIND
+from tests.helpers import AGENT_RELAYS, BOOTSTRAP, FakeAgent, example, iso
+
+
+async def test_relays_come_from_the_agents_newest_signed_list(reader, agent, relays):
+    assert await reader.relays() == AGENT_RELAYS
+    forged = {"kind": 10002, "pubkey": agent.hex, "created_at": int(time.time()) + 10,
+              "tags": [["r", "wss://evil.example"]], "content": "", "id": "00" * 32, "sig": "00" * 64}
+    relays.put(BOOTSTRAP, forged)
+    assert await reader.relays() == AGENT_RELAYS
+
+
+async def test_no_relay_list_says_so(relays, reader_key):
+    silent = HomeReader(agent_hex=PrivateKey().public_key.hex(), reader_private_hex=reader_key.hex(), io=relays)
+    with pytest.raises(NoRelays):
+        await silent.relays()
+
+
+async def test_latest_is_the_newest_snapshot_addressed_here(reader, agent, relays):
+    now = int(time.time())
+    agent.publish(example("old", iso(now - 600)), created_at=now - 600)
+    agent.publish(example("new", iso(now - 60)), created_at=now - 60)
+    [snap, _] = await reader.recent(3600)
+    assert snap.snapshot_id == "new"
+    urls, query = relays.queries[-1]
+    assert urls == AGENT_RELAYS
+    assert query["#p"] == [reader.reader_hex] and query["kinds"] == [1059]
+    # Wraps carry their real time, so the relays are asked for exactly the window.
+    assert now - 3600 - 2 <= query["since"] <= now - 3600 + 2
+
+
+async def test_the_window_is_real_time_with_no_lookback(reader, agent, relays):
+    now = int(time.time())
+    agent.publish(example("outside", iso(now - 3700)), created_at=now - 3700)
+    agent.publish(example("inside", iso(now - 3500)), created_at=now - 3500)
+    assert [s.snapshot_id for s in await reader.recent(3600)] == ["inside"]
+    assert [s.snapshot_id for s in await reader.recent(3800)] == ["inside", "outside"]
+
+
+async def test_a_limit_goes_to_the_relays(reader, agent, relays):
+    agent.publish(example("s1"))
+    await reader.recent(3600, limit=10)
+    assert relays.queries[-1][1]["limit"] == 10
+
+
+async def test_a_snapshot_sealed_by_another_key_is_ignored(reader, agent, relays):
+    impostor = FakeAgent(relays, readers=[reader.reader_hex])
+    impostor.publish(example("forged"))
+    assert await reader.recent(3600) == []
+    agent.publish(example("real"))
+    assert [x.snapshot_id for x in await reader.recent(3600)] == ["real"]
+
+
+async def test_a_wake_is_answered_by_the_snapshot_that_names_it(reader, agent, relays):
+    agent.publish(example("periodic"))
+    snap = await reader.wake(timeout=5)
+    assert snap is not None and snap.snapshot_id != "periodic"
+    [sent] = [e for e in relays.held[AGENT_RELAYS[0]] if ["p", agent.hex] in e["tags"]]
+    wake = giftwrap.unwrap(sent, agent.key.hex(), author_hex=reader.reader_hex)
+    assert wake["kind"] == WAKE_KIND and wake["content"] == "" and wake["tags"] == [["v", "1"]]
+    assert wake["id"] in snap.wakes
+    expiry = int(next(t[1] for t in sent["tags"] if t[0] == "expiration"))
+    assert expiry == wake["created_at"] + 60
+
+
+async def test_an_agent_that_does_not_answer_gives_none(reader, agent):
+    agent.answers_wakes = False
+    agent.publish(example("periodic"))
+    assert await reader.wake(timeout=0) is None
+
+
+async def test_a_wake_no_relay_accepts_is_an_error(reader, relays):
+    relays.accept = False
+    with pytest.raises(ValueError, match="no relay"):
+        await reader.wake(timeout=5)
