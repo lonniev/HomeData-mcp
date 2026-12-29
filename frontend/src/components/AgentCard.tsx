@@ -1,25 +1,32 @@
 /** The agent as Nostr knows it, on the app icon's night sky. */
 
 import { useState } from "react";
-import { BadgeCheck, CircleAlert, Copy, Pencil } from "lucide-react";
-import { NpubField } from "@tollbooth-dpyc/web/react";
+import { BadgeCheck, CircleAlert, Copy, MapPin, Pencil } from "lucide-react";
+import { NpubField, useTimezone } from "@tollbooth-dpyc/web/react";
 import icon from "../assets/icon-320.png";
+import AgentMap from "./AgentMap.tsx";
+import type { AgentLocation } from "../lib/mcp.ts";
 import type { AgentProfile } from "../lib/nostr.ts";
+import { when } from "../lib/time.ts";
 import { useT } from "../i18n/index.ts";
 
 export default function AgentCard({
   npub,
   profile,
   nip05Ok,
+  location,
   onChoose,
 }: {
   npub: string;
   profile: AgentProfile | null;
   /** Whether the NIP-05's domain names this key; null until checked. */
   nip05Ok: boolean | null;
+  /** Where the agent runs; only a signed-in owner or reader of its home has one. */
+  location?: AgentLocation | null;
   onChoose?: (npub: string) => void;
 }) {
   const t = useT();
+  const [, zone] = useTimezone();
   const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState(false);
   const nip05 = profile?.nip05 ?? "";
@@ -63,6 +70,19 @@ export default function AgentCard({
             </button>
           )}
         </p>
+        {location && (
+          <div className="mt-1 grid gap-1.5">
+            <p className="flex items-center gap-1.5 text-sm">
+              <MapPin size={15} aria-hidden />
+              <span className="font-medium">{location.place ?? `${location.lat}, ${location.lon}`}</span>
+            </p>
+            <p className="muted text-xs">
+              {location.precision === "city" && `${t("status.locationApprox")} · `}
+              {t("status.locationAsOf", { when: when(location.at, zone) })}
+            </p>
+            <AgentMap location={location} label={t("status.locationMap")} />
+          </div>
+        )}
         {editing && onChoose && (
           <div className="mt-1 max-w-md rounded-xl bg-[var(--tb-surface)] p-2 text-[var(--tb-ink)]">
             <NpubField

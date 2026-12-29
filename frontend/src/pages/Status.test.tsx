@@ -70,6 +70,8 @@ describe("Status", () => {
     expect(agentStatus).toHaveBeenCalledTimes(1);
     expect(agentStatus).toHaveBeenCalledWith(TEST_AGENT);
     expect(nip05Names).toHaveBeenCalledWith("home-data-agent@tollbooth-dpyc.org", TEST_AGENT);
+    // A visitor's lookup never carries where the agent runs.
+    expect(screen.queryByText(/as of/)).not.toBeInTheDocument();
   });
 
   it("never polls: no second call without Refresh", async () => {

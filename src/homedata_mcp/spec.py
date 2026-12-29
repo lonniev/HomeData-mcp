@@ -58,6 +58,8 @@ class Snapshot:
     #: Hex pubkeys the agent names as the home's readers, when the snapshot
     #: carries ``readers``; they are served the home's status, not its devices.
     readers: frozenset[str] = frozenset()
+    #: Where the agent runs, from ``agent_location``; None when not shared.
+    location: dict[str, Any] | None = None
     parts: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
     wakes: set[str] = field(default_factory=set)
 
@@ -82,6 +84,7 @@ class Snapshot:
             "home": self.home,
             "home_id": self.home_id,
             "agent": self.agent,
+            "agent_location": self.location,
             "complete": not self.parts_missing,
             "parts_missing": self.parts_missing,
             "devices": self.devices,
@@ -124,6 +127,43 @@ def parse_home(content: dict[str, Any]) -> tuple[str, str]:
 def home_group_key(home_id: str, agent_npub: str) -> str:
     """The key homes are grouped under: the opaque ``home.id``, else the agent npub."""
     return home_id or agent_npub
+
+
+#: Snapshot content field for where the agent runs (SPEC.md, "Agent location").
+AGENT_LOCATION_FIELD = "agent_location"
+#: Decimal places a precision keeps; a reader re-rounds, so ``city`` can never say more.
+LOCATION_DECIMALS = {"city": 1, "exact": 5}
+#: Longest place name kept.
+PLACE_MAX = 120
+
+
+def _coordinate(value: Any, bound: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not -bound <= value <= bound:
+        return None
+    return float(value)
+
+
+def parse_location(content: dict[str, Any]) -> dict[str, Any] | None:
+    """``{lat, lon, precision, place, at}`` from ``agent_location``, or None.
+
+    Untrusted: anything out of shape gives None, a ``city`` fix is rounded
+    to 0.1° whatever the agent sent, and the place is trimmed.
+    """
+    raw = content.get(AGENT_LOCATION_FIELD)
+    if not isinstance(raw, dict):
+        return None
+    lat, lon = _coordinate(raw.get("lat"), 90), _coordinate(raw.get("lon"), 180)
+    precision, at, place = raw.get("precision"), raw.get("at"), raw.get("place")
+    if lat is None or lon is None or precision not in LOCATION_DECIMALS or not isinstance(at, str):
+        return None
+    try:
+        _time(at)
+    except ValueError:
+        return None
+    places = LOCATION_DECIMALS[precision]
+    name = place.strip()[:PLACE_MAX] if isinstance(place, str) else ""
+    return {"lat": round(lat, places), "lon": round(lon, places), "precision": precision,
+            "place": name or None, "at": at}
 
 
 def _pubkeys(content: dict[str, Any], key: str) -> frozenset[str]:
@@ -174,6 +214,7 @@ def assemble(rumors: list[dict[str, Any]]) -> list[Snapshot]:
             parts_of=of,
             owners=_pubkeys(content, "owners"),
             readers=_pubkeys(content, "readers"),
+            location=parse_location(content),
         ))
         snap.parts[n] = [d for d in content["devices"] if isinstance(d, dict)]
         snap.wakes |= wakes

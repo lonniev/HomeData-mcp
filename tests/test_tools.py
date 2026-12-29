@@ -197,7 +197,8 @@ async def test_agent_status_times_the_snapshots_and_says_where_the_newest_is(hom
 async def test_agent_status_gives_away_no_reading_device_home_or_owner(home):
     home.publish(example("s1"))
     text = json.dumps(await _call("agent_status", agent_npub=home.npub))
-    for secret in ("Farmhouse", "Mudroom", "Barn", "18.4", "readings", OWNER.public_key.hex(), OWNER_NPUB):
+    for secret in ("Farmhouse", "Mudroom", "Barn", "18.4", "readings", OWNER.public_key.hex(), OWNER_NPUB,
+                   "agent_location", "Montpelier", "44.3"):
         assert secret not in text
 
 

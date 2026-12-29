@@ -97,6 +97,23 @@ async def test_my_homes_pages(office):
     assert store.rows == {}
 
 
+async def test_my_homes_shows_an_owner_where_the_agent_runs(office):
+    farm, _, _, _ = office
+    farm.publish(example("farm"))
+    [home] = (await _call("my_homes", npub=OWNER_NPUB))["homes"]
+    assert home["agent_location"] == {"lat": 44.3, "lon": -72.6, "precision": "city",
+                                      "place": "Montpelier, VT", "at": "2026-12-28T22:21:07Z"}
+
+
+async def test_my_homes_says_no_location_when_the_owner_shares_none(office):
+    farm, _, _, _ = office
+    content = example("farm")
+    del content["agent_location"]
+    farm.publish(content)
+    [home] = (await _call("my_homes", npub=OWNER_NPUB))["homes"]
+    assert home["agent_location"] is None
+
+
 async def test_add_home_saves_a_bookmark_without_granting_a_read(office, monkeypatch):
     farm, barn, _, _ = office
     farm.publish(example("farm"))
@@ -109,7 +126,8 @@ async def test_add_home_saves_a_bookmark_without_granting_a_read(office, monkeyp
     hidden = by_npub[barn.npub]
     assert hidden["owned"] is False and hidden["home"] == "" and hidden["device_count"] is None
     assert hidden["label"] == "The barn"
-    assert "Secret barn" not in str(listed)
+    assert hidden["agent_location"] is None
+    assert "Secret barn" not in str(listed) and "Montpelier" not in str(hidden)
 
     monkeypatch.setattr(server.runtime, "debit_or_deny", _charge)
     monkeypatch.setattr(server.runtime, "rollback_debit", _refund)

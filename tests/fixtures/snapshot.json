@@ -4,6 +4,7 @@
   "taken_at": "2026-12-28T23:20:00Z",
   "home": "Farmhouse",
   "agent": {"version": "0.1.0", "platform": "macCatalyst"},
+  "agent_location": {"lat": 44.3, "lon": -72.6, "precision": "city", "place": "Montpelier, VT", "at": "2026-12-28T22:21:07Z"},
   "devices": [
     {
       "device_id": "850dcdf3-cee8-5ca6-bc33-8c85c0e720dc",

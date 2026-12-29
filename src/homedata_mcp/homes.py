@@ -384,6 +384,9 @@ async def describe_home(*, io: RelayIO, agents: dict[str, list[Snapshot]],
         "publishing": pulse["publishing"],
         "role": role,
         "owned": role == OWNER,
+        # Where the home's newest publisher runs, from inside its sealed
+        # snapshot: only for a caller that snapshot names.
+        "agent_location": readable.location if readable else None,
         "registered": registered,
     }
 
