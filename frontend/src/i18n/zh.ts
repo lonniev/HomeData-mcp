@@ -31,6 +31,7 @@ const words: Translation = {
   "pulse.silent": "无响应",
   "status.none": "过去 5 天没有快照",
   "status.refresh": "刷新",
+  "status.loading": "正在读取代理…",
   "status.error": "HomeData 服务未响应:{{error}}",
   "status.noRelays": "代理尚未发布中继列表。HomeData 应用在运行吗?",
   "status.last": "最近发布",
@@ -58,6 +59,7 @@ const words: Translation = {
   "home.deviceCount": "设备:{{count}}",
   "home.partial": "此快照缺少一部分,部分设备可能不显示。",
   "home.empty": "选择“最新”或“立即读取”查看各个房间。",
+  "home.loading": "正在读取房屋…",
   "home.unreachable": "无响应",
   "home.batteryLow": "电量低",
   "home.battery": "电量 {{level}}%",
@@ -81,9 +83,11 @@ const words: Translation = {
   "history.load": "加载 5 天",
   "history.loadTip": "中继仍保存的快照(最多五天)中每个设备的读数。如果没有找到,不收费。",
   "history.empty": "加载历史后,每个读数都会显示一个小图表。",
+  "history.loading": "正在读取五天的读数…",
   "history.span": "{{count}} 个快照 · {{from}} → {{to}}",
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "额度用于支付“家”和“历史”的读取。状态免费。",
+  "wallet.loading": "正在读取钱包…",
   "profile.language": "语言",
 };
 

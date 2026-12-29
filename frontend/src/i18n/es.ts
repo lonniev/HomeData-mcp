@@ -31,6 +31,7 @@ const words: Translation = {
   "pulse.silent": "En silencio",
   "status.none": "Ninguna instantánea en los últimos 5 días",
   "status.refresh": "Actualizar",
+  "status.loading": "Leyendo el agente…",
   "status.error": "El servicio HomeData no respondió: {{error}}",
   "status.noRelays": "El agente no ha publicado ninguna lista de relés. ¿Está abierta la app HomeData?",
   "status.last": "Última publicación",
@@ -58,6 +59,7 @@ const words: Translation = {
   "home.deviceCount": "Dispositivos: {{count}}",
   "home.partial": "Falta una parte de esta instantánea, así que algunos dispositivos pueden no aparecer.",
   "home.empty": "Elige Última o Leer ahora para ver las habitaciones.",
+  "home.loading": "Leyendo la casa…",
   "home.unreachable": "No responde",
   "home.batteryLow": "Batería baja",
   "home.battery": "Batería {{level}} %",
@@ -81,9 +83,11 @@ const words: Translation = {
   "history.load": "Cargar 5 días",
   "history.loadTip": "Las lecturas de cada dispositivo en las instantáneas que los relés aún guardan, hasta cinco días. Si no se encuentra ninguna, no cuesta nada.",
   "history.empty": "Carga el historial para ver un pequeño gráfico por lectura.",
+  "history.loading": "Leyendo cinco días de lecturas…",
   "history.span": "{{count}} instantáneas · {{from}} → {{to}}",
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "Los créditos pagan las lecturas de Casa e Historial. El estado es gratis.",
+  "wallet.loading": "Leyendo la cartera…",
   "profile.language": "Idioma",
 };
 

@@ -11,6 +11,7 @@ import { nip05Names } from "@tollbooth-dpyc/web";
 import { InfoTip, RefreshButton, useAppShell, useTimezone } from "@tollbooth-dpyc/web/react";
 import AgentCard from "../components/AgentCard.tsx";
 import Fact from "../components/Fact.tsx";
+import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import RelayChips from "../components/RelayChips.tsx";
 import Rhythm from "../components/Rhythm.tsx";
 import { useAgent } from "../lib/agent.ts";
@@ -61,6 +62,14 @@ export default function Status() {
   const state = seen ? pulse(seen.at, newest, status?.typical_gap_seconds) : null;
   const relays = status?.relays.length ? status.relays : (seen?.pub?.relays ?? []);
   const gap = status?.typical_gap_seconds;
+
+  if (!seen) {
+    return (
+      <div className="page">
+        <LoadingQuotes heading={t("status.loading")} />
+      </div>
+    );
+  }
 
   return (
     <div className="page grid gap-3">

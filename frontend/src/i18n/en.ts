@@ -35,6 +35,7 @@ export const en = {
   "pulse.silent": "Silent",
   "status.none": "No snapshots in the last 5 days",
   "status.refresh": "Refresh",
+  "status.loading": "Reading the agent…",
   "status.error": "The HomeData service did not answer: {{error}}",
   "status.noRelays": "The agent has published no relay list. Is the HomeData app running?",
   "status.last": "Last published",
@@ -62,6 +63,7 @@ export const en = {
   "home.deviceCount": "Devices: {{count}}",
   "home.partial": "Part of this snapshot is missing, so some devices may not show.",
   "home.empty": "Choose Latest or Read now to see the rooms.",
+  "home.loading": "Reading the house…",
   "home.unreachable": "Not responding",
   "home.batteryLow": "Low battery",
   "home.battery": "Battery {{level}}%",
@@ -85,9 +87,11 @@ export const en = {
   "history.load": "Load 5 days",
   "history.loadTip": "Each device's readings across the snapshots the relays still hold, up to five days. If none is found, it costs nothing.",
   "history.empty": "Load the history to see a small chart for each reading.",
+  "history.loading": "Reading five days of readings…",
   "history.span": "{{count}} snapshots · {{from}} → {{to}}",
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "Credits pay for Home and History reads. Status is free.",
+  "wallet.loading": "Reading the wallet…",
   "profile.language": "Language",
 } as const;
 

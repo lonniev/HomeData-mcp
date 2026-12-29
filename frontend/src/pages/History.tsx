@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { ChartLine } from "lucide-react";
 import { useTimezone } from "@tollbooth-dpyc/web/react";
+import LoadingQuotes from "../components/LoadingQuotes.tsx";
 import PaidAction from "../components/PaidAction.tsx";
 import Sparkline from "../components/Sparkline.tsx";
 import { readingText } from "../components/DeviceTile.tsx";
@@ -64,7 +65,7 @@ export default function History() {
           {error}
         </p>
       )}
-      {!past && !error && <p className="card muted p-6 text-center text-sm">{busy ? t("app.loading") : t("history.empty")}</p>}
+      {!past && !error && (busy ? <LoadingQuotes heading={t("history.loading")} /> : <p className="card muted p-6 text-center text-sm">{t("history.empty")}</p>)}
 
       {past && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

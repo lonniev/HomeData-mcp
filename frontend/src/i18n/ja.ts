@@ -31,6 +31,7 @@ const words: Translation = {
   "pulse.silent": "停止中",
   "status.none": "過去5日間のスナップショットはありません",
   "status.refresh": "更新",
+  "status.loading": "エージェントを読んでいます…",
   "status.error": "HomeData サービスが応答しませんでした: {{error}}",
   "status.noRelays": "エージェントはリレーリストを公開していません。HomeData アプリは起動していますか?",
   "status.last": "最終公開",
@@ -58,6 +59,7 @@ const words: Translation = {
   "home.deviceCount": "デバイス: {{count}}",
   "home.partial": "このスナップショットの一部が欠けているため、表示されないデバイスがあります。",
   "home.empty": "「最新」か「今すぐ読む」を選ぶと部屋が表示されます。",
+  "home.loading": "家を読んでいます…",
   "home.unreachable": "応答なし",
   "home.batteryLow": "バッテリー残量低下",
   "home.battery": "バッテリー {{level}}%",
@@ -81,9 +83,11 @@ const words: Translation = {
   "history.load": "5日分を読み込む",
   "history.loadTip": "リレーがまだ保持しているスナップショット(最大5日分)にわたる各デバイスの値。見つからなければ無料です。",
   "history.empty": "履歴を読み込むと、値ごとに小さなグラフが表示されます。",
+  "history.loading": "5日分の値を読んでいます…",
   "history.span": "スナップショット {{count}} 件 · {{from}} → {{to}}",
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "クレジットはホームと履歴の読み取りに使われます。状態は無料です。",
+  "wallet.loading": "ウォレットを読んでいます…",
   "profile.language": "言語",
 };
 

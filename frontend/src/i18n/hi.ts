@@ -31,6 +31,7 @@ const words: Translation = {
   "pulse.silent": "चुप",
   "status.none": "पिछले 5 दिनों में कोई स्नैपशॉट नहीं",
   "status.refresh": "रीफ़्रेश करें",
+  "status.loading": "एजेंट पढ़ा जा रहा है…",
   "status.error": "HomeData सेवा ने जवाब नहीं दिया: {{error}}",
   "status.noRelays": "एजेंट ने कोई रिले सूची प्रकाशित नहीं की है। क्या HomeData ऐप चल रहा है?",
   "status.last": "अंतिम प्रकाशन",
@@ -58,6 +59,7 @@ const words: Translation = {
   "home.deviceCount": "डिवाइस: {{count}}",
   "home.partial": "इस स्नैपशॉट का एक हिस्सा गायब है, इसलिए कुछ डिवाइस शायद न दिखें।",
   "home.empty": "कमरे देखने के लिए नवीनतम या अभी पढ़ें चुनें।",
+  "home.loading": "घर पढ़ा जा रहा है…",
   "home.unreachable": "जवाब नहीं दे रहा",
   "home.batteryLow": "बैटरी कम",
   "home.battery": "बैटरी {{level}}%",
@@ -81,9 +83,11 @@ const words: Translation = {
   "history.load": "5 दिन लोड करें",
   "history.loadTip": "रिले में अभी भी रखे स्नैपशॉट (पाँच दिन तक) में हर डिवाइस की रीडिंग। कुछ न मिले तो कोई शुल्क नहीं।",
   "history.empty": "हर रीडिंग का छोटा चार्ट देखने के लिए इतिहास लोड करें।",
+  "history.loading": "पाँच दिनों की रीडिंग पढ़ी जा रही हैं…",
   "history.span": "{{count}} स्नैपशॉट · {{from}} → {{to}}",
   "history.range": "{{min}} – {{max}}",
   "wallet.lead": "क्रेडिट घर और इतिहास की रीडिंग का भुगतान करते हैं। स्थिति मुफ़्त है।",
+  "wallet.loading": "वॉलेट पढ़ा जा रहा है…",
   "profile.language": "भाषा",
 };
 
