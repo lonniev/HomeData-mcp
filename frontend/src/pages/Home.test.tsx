@@ -70,6 +70,26 @@ describe("Home", () => {
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });
 
+  it("shows the quote scroller for the whole Latest or Read now call, even after a snapshot is already on screen", async () => {
+    latestSnapshot.mockResolvedValue(nightHouse);
+    let release!: (value: unknown) => void;
+    liveSnapshot.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    render(<MemoryRouter><Home /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /Latest/ }));
+    expect(await screen.findByText("Night house")).toBeInTheDocument();
+    expect(screen.getByText("Porch")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Read now/ }));
+    expect(await screen.findByText("Reading the house…")).toBeInTheDocument();
+    expect(screen.getByRole("blockquote")).toBeInTheDocument();
+    expect(screen.queryByText("Porch")).not.toBeInTheDocument();
+
+    release({ ...nightHouse, snapshot_id: "s2" });
+    expect(await screen.findByText("Porch")).toBeInTheDocument();
+    expect(screen.queryByText("Reading the house…")).not.toBeInTheDocument();
+    expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
+  });
+
   it("maps app_timeout to a short banner and keeps the last snapshot", async () => {
     latestSnapshot.mockResolvedValue(nightHouse);
     liveSnapshot.mockRejectedValue(

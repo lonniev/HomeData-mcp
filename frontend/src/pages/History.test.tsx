@@ -44,6 +44,35 @@ describe("History", () => {
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
   });
 
+  it("shows the quote scroller again when Load 5 days is asked a second time", async () => {
+    snapshotHistory.mockResolvedValue({
+      home: "Night house",
+      snapshots: 2,
+      oldest_at: new Date(Date.now() - 3600_000).toISOString(),
+      newest_at: new Date().toISOString(),
+      devices: [],
+    });
+    render(<MemoryRouter><History /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /Load 5 days/ }));
+    expect(await screen.findByText(/Night house/)).toBeInTheDocument();
+
+    let release!: (value: unknown) => void;
+    snapshotHistory.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: /Load 5 days/ }));
+    expect(await screen.findByText("Reading five days of readings…")).toBeInTheDocument();
+    expect(screen.getByRole("blockquote")).toBeInTheDocument();
+
+    release({
+      home: "Night house",
+      snapshots: 3,
+      oldest_at: new Date(Date.now() - 3600_000).toISOString(),
+      newest_at: new Date().toISOString(),
+      devices: [],
+    });
+    expect(await screen.findByText(/Night house/)).toBeInTheDocument();
+    expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
+  });
+
   it("hands off to a friendly error, not the scroller or the raw refusal, when the read fails", async () => {
     snapshotHistory.mockRejectedValue(new Error("history refused"));
     render(<MemoryRouter><History /></MemoryRouter>);

@@ -78,10 +78,11 @@ export default function Home() {
       </header>
 
       {error && <ReadError title={error.title} hint={error.hint} />}
-      {snap && !snap.complete && <p className="card p-3 text-sm">{t("home.partial")}</p>}
-      {!snap && !error && (busy ? <LoadingQuotes heading={t("home.loading")} /> : <p className="card muted p-6 text-center text-sm">{t("home.empty")}</p>)}
+      {busy && <LoadingQuotes heading={t("home.loading")} />}
+      {snap && !snap.complete && !busy && <p className="card p-3 text-sm">{t("home.partial")}</p>}
+      {!snap && !error && !busy && <p className="card muted p-6 text-center text-sm">{t("home.empty")}</p>}
 
-      {snap && (
+      {snap && !busy && (
         <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
           {byRoom(snap.devices).map(({ room, devices }) => (
             <section key={room} className="card grid gap-2 p-3">
