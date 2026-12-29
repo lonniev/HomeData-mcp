@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -39,6 +39,16 @@ class NoRelays(ValueError):
 
 
 @dataclass
+class Presence:
+    """Where a home's snapshots are: its relays, its snapshots newest first,
+    and the relays that returned each one, by ``snapshot_id``."""
+
+    relays: list[str]
+    snapshots: list[Snapshot]
+    held_by: dict[str, set[str]]
+
+
+@dataclass
 class HomeReader:
     agent_hex: str
     reader_private_hex: str
@@ -63,21 +73,19 @@ class HomeReader:
             raise NoRelays("the HomeData agent's relay list is empty")
         return list(dict.fromkeys(urls))
 
-    async def snapshots(self, since: float, relays: list[str],
-                        opened: dict[str, dict[str, Any] | None] | None = None,
-                        limit: int | None = None) -> list[Snapshot]:
-        """Snapshots taken since ``since``, newest first.
+    def _wrap_query(self, since: float, limit: int | None = None) -> dict[str, Any]:
+        """The relay filter for wraps addressed here since ``since``.
 
         The agent's wraps carry their real ``created_at``, so ``since`` and
         ``limit`` (the newest wraps only) go to the relays as they are.
-        ``opened`` caches each wrap's rumor (or None) by wrap id, so asking
-        again in the same call does not open a wrap twice.
         """
-        opened = {} if opened is None else opened
         query: dict[str, Any] = {"kinds": [giftwrap.WRAP_KIND], "#p": [self.reader_hex], "since": int(since)}
         if limit is not None:
             query["limit"] = limit
-        wraps = await self.io.query(relays, query)
+        return query
+
+    def _open(self, wraps: list[dict[str, Any]], opened: dict[str, dict[str, Any] | None]) -> None:
+        """Open each wrap not yet in ``opened``, caching its rumor (or None) by wrap id."""
         for event in wraps:
             key = str(event.get("id"))
             if key in opened:
@@ -86,12 +94,45 @@ class HomeReader:
                 opened[key] = giftwrap.unwrap(event, self.reader_private_hex, author_hex=self.agent_hex)
             except giftwrap.Unreadable:
                 opened[key] = None
-        return assemble([r for r in opened.values()
-                         if r and r["kind"] == SNAPSHOT_KIND and r["created_at"] >= since])
+
+    @staticmethod
+    def _assemble(rumors: Iterable[dict[str, Any] | None], since: float) -> list[Snapshot]:
+        return assemble([r for r in rumors if r and r["kind"] == SNAPSHOT_KIND and r["created_at"] >= since])
+
+    async def snapshots(self, since: float, relays: list[str],
+                        opened: dict[str, dict[str, Any] | None] | None = None,
+                        limit: int | None = None) -> list[Snapshot]:
+        """Snapshots taken since ``since``, newest first.
+
+        ``opened`` caches each wrap's rumor (or None) by wrap id, so asking
+        again in the same call does not open a wrap twice.
+        """
+        opened = {} if opened is None else opened
+        self._open(await self.io.query(relays, self._wrap_query(since, limit)), opened)
+        return self._assemble(opened.values(), since)
 
     async def recent(self, within_seconds: float, limit: int | None = None) -> list[Snapshot]:
         """Snapshots from the last ``within_seconds``, newest first."""
         return await self.snapshots(time.time() - within_seconds, await self.relays(), limit=limit)
+
+    async def presence(self, within_seconds: float) -> Presence:
+        """Snapshots from the last ``within_seconds``, and which relays hold each.
+
+        Each relay is asked on its own, at once, so the answer can say where
+        a snapshot is as well as when it was taken. A wrap two relays both
+        return is opened once.
+        """
+        relays = await self.relays()
+        since = time.time() - within_seconds
+        query = self._wrap_query(since)
+        answers = await asyncio.gather(*(self.io.query([url], query) for url in relays))
+        opened: dict[str, dict[str, Any] | None] = {}
+        held_by: dict[str, set[str]] = {}
+        for url, wraps in zip(relays, answers, strict=True):
+            self._open(wraps, opened)
+            for snap in self._assemble((opened[str(w.get("id"))] for w in wraps), since):
+                held_by.setdefault(snap.snapshot_id, set()).add(url)
+        return Presence(relays=relays, snapshots=self._assemble(opened.values(), since), held_by=held_by)
 
     async def wake(self, timeout: float) -> Snapshot | None:
         """Ask the agent to publish now; the snapshot that answers, or None."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -10,7 +11,7 @@ from pynostr.key import PrivateKey
 
 from homedata_mcp import server
 from homedata_mcp.reader import HomeReader
-from tests.helpers import AGENT_RELAYS, FakeAgent, FakeRelays, example, iso
+from tests.helpers import AGENT_RELAYS, BOOTSTRAP, FakeAgent, FakeRelays, example, iso
 
 OWNER, STRANGER = PrivateKey(), PrivateKey()
 OWNER_NPUB, STRANGER_NPUB = OWNER.public_key.bech32(), STRANGER.public_key.bech32()
@@ -69,8 +70,8 @@ def _wakes(agent: FakeAgent) -> list[dict]:
 
 def test_reads_are_metered_and_the_identity_is_free():
     categories = {ti.capability: ti.category for ti in server.TOOL_REGISTRY.values()}
-    assert categories == {"reader_identity": "free", "latest_snapshot": "read",
-                          "list_devices": "read", "live_snapshot": "read"}
+    assert categories == {"reader_identity": "free", "agent_status": "free", "latest_snapshot": "read",
+                          "list_devices": "read", "live_snapshot": "read", "snapshot_history": "read"}
 
 
 async def test_reader_identity_names_the_npub_to_allowlist(home):
@@ -152,3 +153,56 @@ async def test_an_agent_that_never_answers_costs_nothing(home, ledger):
     out = await _call("live_snapshot", agent_npub=home.npub, wait_seconds=1, npub=OWNER_NPUB)
     assert out["success"] is False and "did not answer" in out["error"]
     assert ledger["refunds"] == [server.LIVE_SNAPSHOT_UUID]
+
+
+async def test_agent_status_times_the_snapshots_and_says_where_the_newest_is(home):
+    now = int(time.time())
+    for ago in (900, 600, 300):
+        home.publish(example(f"s{ago}", iso(now - ago)), created_at=now - ago)
+    out = await _call("agent_status", agent_npub=home.npub)
+    assert out["relays"] == AGENT_RELAYS and out["newest_on"] == AGENT_RELAYS
+    assert out["snapshots"] == 3 and out["times"] == [now - 300, now - 600, now - 900]
+    assert out["typical_gap_seconds"] == 300
+    assert out["newest_at"] == iso(now - 300) and out["oldest_at"] == iso(now - 900)
+
+
+async def test_agent_status_gives_away_no_reading_device_home_or_owner(home):
+    home.publish(example("s1"))
+    text = json.dumps(await _call("agent_status", agent_npub=home.npub))
+    for secret in ("Farmhouse", "Mudroom", "Barn", "18.4", "readings", OWNER.public_key.hex(), OWNER_NPUB):
+        assert secret not in text
+
+
+async def test_agent_status_of_a_silent_agent_says_why(home):
+    home.relays.held[BOOTSTRAP[0]] = []  # no relay list anywhere
+    out = await _call("agent_status", agent_npub=home.npub)
+    assert out["relays"] == [] and out["snapshots"] == 0 and "relay list" in out["note"]
+
+
+async def test_agent_status_with_nothing_published_yet(home):
+    out = await _call("agent_status", agent_npub=home.npub)
+    assert out["snapshots"] == 0 and out["typical_gap_seconds"] is None and "newest_at" not in out
+
+
+async def test_an_owner_gets_each_devices_history(home, ledger):
+    now = int(time.time())
+    home.publish(example("s1", iso(now - 600)), created_at=now - 600)
+    home.publish(example("s2", iso(now - 300)), created_at=now - 300)
+    out = await _call("snapshot_history", agent_npub=home.npub, npub=OWNER_NPUB)
+    assert out["snapshots"] == 2 and out["home"] == "Farmhouse"
+    assert [d["accessory"] for d in out["devices"]] == ["Mudroom Sensor", "Barn Door"]
+    assert [line["name"] for line in out["devices"][0]["series"]] == ["Current Temperature", "Current Relative Humidity"]
+    assert ledger["refunds"] == []
+
+
+async def test_history_refuses_a_non_owner_and_refunds(home, ledger):
+    home.publish(example("s1"))
+    out = await _call("snapshot_history", agent_npub=home.npub, npub=STRANGER_NPUB)
+    assert out["success"] is False and "not an owner" in out["error"]
+    assert ledger["refunds"] == [server.SNAPSHOT_HISTORY_UUID]
+
+
+async def test_empty_history_costs_nothing(home, ledger):
+    out = await _call("snapshot_history", agent_npub=home.npub, npub=OWNER_NPUB)
+    assert out["success"] is False and "no snapshot" in out["error"]
+    assert ledger["refunds"] == [server.SNAPSHOT_HISTORY_UUID]
