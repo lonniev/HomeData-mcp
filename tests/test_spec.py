@@ -200,3 +200,11 @@ def test_a_malformed_location_is_ignored_not_raised():
     assert parse_location({}) is None
     [snap] = assemble([_rumor(example() | {"agent_location": {"lat": "x"}})])
     assert snap.location is None and snap.devices
+
+
+def test_home_location_is_preferred_and_agent_location_still_read():
+    good = {"lat": 44.3, "lon": -72.6, "precision": "city", "place": "Montpelier, VT", "at": "2026-12-28T22:21:07Z"}
+    other = good | {"lat": 40.0, "lon": -70.0, "place": "Elsewhere"}
+    assert parse_location({"home_location": good}) == good
+    assert parse_location({"home_location": good, "agent_location": other}) == good
+    assert parse_location({"agent_location": good}) == good
