@@ -77,7 +77,8 @@ export interface Device {
   model?: string | null;
   category?: string;
   reachable: boolean;
-  battery: { level: number; low: boolean; charging: boolean | null } | null;
+  /** `level` is null when the battery's level did not arrive with this snapshot. */
+  battery: { level: number | null; low: boolean; charging: boolean | null } | null;
   readings: Reading[];
 }
 
