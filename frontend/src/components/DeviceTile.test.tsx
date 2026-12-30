@@ -61,4 +61,30 @@ describe("DeviceTile", () => {
     expect(screen.getByText("Battery 87%")).toBeInTheDocument();
     expect(screen.queryByText("—")).not.toBeInTheDocument();
   });
+
+  const firmware = "OPENTHREAD/belkin_wemo_stage_mr3qp1_cert-00016-gcc5734f47-dirty; K32W061; May 12 2023 18:26:26";
+  const firmwareReading = {
+    ...read.readings[1],
+    characteristic_type: "firmware",
+    name: "Firmware Revision",
+    value: firmware,
+    format: "string",
+    unit: "",
+  };
+
+  it.each([
+    ["secondary", [read.readings[0], firmwareReading]],
+    ["primary", [firmwareReading]],
+  ])("shows a long %s reading in full and wraps it inside the tile", (position, readings) => {
+    render(<DeviceTile device={{ ...read, accessory: "TubeLamp", readings }} temp="C" />);
+    const value = screen.getByText(firmware);
+    expect(value.textContent).toBe(firmware);
+    expect(value).toHaveAttribute("title", firmware);
+    expect(value).toHaveClass("min-w-0", "max-w-full", "[overflow-wrap:anywhere]");
+    if (position === "secondary") {
+      expect(value.parentElement).toHaveClass("min-w-0", "max-w-full", "flex-wrap", "[overflow-wrap:anywhere]");
+    }
+    const tile = value.closest("article");
+    expect(tile).toHaveClass("tile", "min-w-0", "overflow-hidden");
+  });
 });

@@ -72,7 +72,7 @@ export default function Home() {
   };
 
   return (
-    <div className="page grid gap-4">
+    <div className="page grid grid-cols-1 gap-4">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="mr-auto min-w-0">
           <h1 className="truncate text-2xl font-semibold">{snap?.home || t("nav.home")}</h1>
@@ -99,11 +99,11 @@ export default function Home() {
       {!snap && !error && !busy && <p className="card muted p-6 text-center text-sm">{t("home.empty")}</p>}
 
       {snap && !busy && (
-        <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
           {byRoom(snap.devices).map(({ room, devices }) => (
-            <section key={room} className="card grid gap-2 p-3">
-              <h2 className="text-sm font-semibold">{room}</h2>
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
+            <section key={room} className="card grid min-w-0 grid-cols-1 gap-2 p-3">
+              <h2 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{room}</h2>
+              <div className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(8.5rem,100%),1fr))] gap-2">
                 {devices.map((d) => (
                   <DeviceTile key={`${d.accessory}\t${d.room}`} device={d} temp={temp} />
                 ))}
