@@ -38,9 +38,10 @@ export default function DeviceTile({ device, temp }: { device: Device; temp: Tem
   const off = !device.reachable;
   const level = device.battery?.level;
   const charge = typeof level === "number" ? t("home.battery", { level }) : null;
+  const primary = off ? t("home.unreachable") : first ? readingText(first, temp, t) : "—";
   return (
-    <article className={`tile ${off ? "tile-off" : ""}`} aria-disabled={off || undefined}>
-      <div className="flex items-start justify-between gap-2">
+    <article className={`tile min-w-0 overflow-hidden ${off ? "tile-off" : ""}`} aria-disabled={off || undefined}>
+      <div className="flex min-w-0 max-w-full items-start justify-between gap-2">
         <Icon size={22} className={open ? "text-[var(--hd-roof)]" : "text-[var(--hd-gold)]"} />
         {off ? (
           <WifiOff size={16} className="muted" aria-label={t("home.unreachable")} />
@@ -48,18 +49,31 @@ export default function DeviceTile({ device, temp }: { device: Device; temp: Tem
           device.battery?.low && <BatteryLow size={16} className="text-[var(--hd-roof)]" aria-label={t("home.batteryLow")} />
         )}
       </div>
-      <div className="text-xl font-semibold leading-tight">
-        {off ? <span className="muted text-sm font-normal">{t("home.unreachable")}</span> : first ? readingText(first, temp, t) : "—"}
+      <div className="min-w-0 max-w-full text-xl font-semibold leading-tight [overflow-wrap:anywhere]" title={first || off ? primary : undefined}>
+        {off ? <span className="muted text-sm font-normal [overflow-wrap:anywhere]">{primary}</span> : primary}
       </div>
-      <div className="truncate text-sm font-medium" title={device.accessory}>
+      <div className="min-w-0 max-w-full truncate text-sm font-medium" title={device.accessory}>
         {device.accessory}
       </div>
       {!off && (rest.length > 0 || charge) && (
-        <div className="muted flex flex-wrap gap-x-2 text-xs">
-          {rest.slice(0, 3).map((r) => (
-            <span key={`${r.service}/${r.characteristic_type}`}>{readingText(r, temp, t)}</span>
-          ))}
-          {charge && <span>{charge}</span>}
+        <div className="muted flex min-w-0 max-w-full flex-wrap gap-x-2 text-xs [overflow-wrap:anywhere]">
+          {rest.slice(0, 3).map((r) => {
+            const text = readingText(r, temp, t);
+            return (
+              <span
+                key={`${r.service}/${r.characteristic_type}`}
+                className="min-w-0 max-w-full [overflow-wrap:anywhere]"
+                title={text}
+              >
+                {text}
+              </span>
+            );
+          })}
+          {charge && (
+            <span className="min-w-0 max-w-full [overflow-wrap:anywhere]" title={charge}>
+              {charge}
+            </span>
+          )}
         </div>
       )}
     </article>

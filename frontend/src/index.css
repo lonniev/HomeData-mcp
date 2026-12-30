@@ -283,9 +283,13 @@ body {
     color: var(--tb-ink);
     padding: 0.75rem;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.35rem;
     align-content: start;
     min-height: 7.25rem;
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
   }
   .tile-off {
     opacity: 0.45;
