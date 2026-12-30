@@ -209,7 +209,7 @@ _DOMAIN_TOOLS = [
         category="free",
         title="Remove home",
         behavior=DELETES,
-        intent="Drop a saved home from this patron's list; a discovered owned home still appears",
+        intent="Take a home off this patron's Homes list without deleting snapshots; it returns if it publishes again",
     ),
     ToolIdentity(
         tool_id=RENAME_HOME_UUID,
@@ -493,7 +493,8 @@ async def add_home(agent_npub: str, label: str = "", npub: PatronNpub = "") -> d
     if err := await _proven(npub):
         return err
     try:
-        saved = await save_home(homes_store(), npub, agent_npub, label)
+        saved = await save_home(homes_store(), npub, agent_npub, label, io=relay_io(),
+                                reader_private_hex=operator_nsec(), caller_hex=npub_to_hex(npub))
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
     forget_scan_cache()
@@ -501,20 +502,25 @@ async def add_home(agent_npub: str, label: str = "", npub: PatronNpub = "") -> d
 
 
 @tool
-async def remove_home(agent_npub: str, npub: PatronNpub = "") -> dict[str, Any]:
-    """Drop a saved home from this patron's list.
+async def remove_home(agent_npub: str = "", home_id: str = "", npub: PatronNpub = "") -> dict[str, Any]:
+    """Take a home off this patron's Homes list, and drop its bookmark.
 
-    Free. A home whose snapshots still name the caller as an owner still
-    appears in ``my_homes``: discovery, not the saved list, is the source of
-    owned homes.
+    Free. Name the entry by its ``home_id``, or by ``agent_npub`` (the
+    agent's npub or NIP-05) for an entry without one or a saved home. Only
+    this patron's list changes: no snapshot is deleted, and snapshots still
+    expire on their own after 5 days. The entry comes back if it publishes
+    again after the removal, unless it has folded into another home.
 
     Args:
         agent_npub: The npub the HomeData app shows, or the agent's NIP-05.
+        home_id: The opaque ``home.id`` from my_homes, when the home has one.
     """
     if err := await _proven(npub):
         return err
     try:
-        dropped = await drop_home(homes_store(), npub, agent_npub)
+        dropped = await drop_home(homes_store(), npub, agent_npub, io=relay_io(),
+                                  reader_private_hex=operator_nsec(), caller_hex=npub_to_hex(npub),
+                                  home_id=home_id)
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
     forget_scan_cache()

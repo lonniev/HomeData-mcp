@@ -79,4 +79,40 @@ describe("Homes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(renameHome).toHaveBeenCalledWith(TEST_AGENT, "Farm");
   });
+
+  const card = (over: Record<string, unknown>) => ({
+    key: TEST_AGENT,
+    home_id: "",
+    agent_npub: TEST_AGENT,
+    label: "Farmhouse",
+    home: "Farmhouse",
+    nip05: "",
+    last_snapshot_at: new Date().toISOString(),
+    device_count: 2,
+    publishing: "silent",
+    owned: true,
+    registered: false,
+    ...over,
+  });
+
+  it("offers Remove on a discovered home, and removes it only after the confirm", async () => {
+    homesState.homes = [card({ key: "home-farm", home_id: "home-farm" })];
+    render(<MemoryRouter><Homes /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    expect(removeHome).not.toHaveBeenCalled();
+    expect(screen.getByText(/snapshots are not deleted/)).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "Remove" });
+    fireEvent.click(buttons[buttons.length - 1]);
+    expect(removeHome).toHaveBeenCalledWith(expect.objectContaining({ home_id: "home-farm" }));
+  });
+
+  it("cancels a removal without calling the server", async () => {
+    homesState.homes = [card({})];
+    render(<MemoryRouter><Homes /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(removeHome).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+  });
 });

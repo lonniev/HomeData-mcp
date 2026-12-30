@@ -121,6 +121,8 @@ const words: Translation = {
   "homes.nip05": "NIP-05",
   "homes.rename": "Renommer",
   "homes.remove": "Retirer",
+  "homes.removeConfirm": "Retirer cette entrée de votre liste ? Ses instantanés ne sont pas supprimés.",
+  "homes.cancel": "Annuler",
   "homes.save": "Enregistrer",
   "homes.failed": "La liste des maisons n'a pas pu être lue pour le moment.",
   "homes.notOwner": "Enregistrée, mais cette npub n'est pas propriétaire de cette maison. Ajoutez-la dans l'app HomeData.",

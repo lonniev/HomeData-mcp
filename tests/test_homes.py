@@ -159,11 +159,10 @@ async def test_rename_and_remove_a_saved_home(office):
     listed = await _call("my_homes", npub=OWNER_NPUB)
     assert listed["homes"][0]["label"] == "Farm"
     dropped = await _call("remove_home", agent_npub=farm.npub, npub=OWNER_NPUB)
-    assert dropped["registered"] is False
-    # Still owned, so discovery still lists it, under the home's own name.
+    assert dropped["registered"] is False and dropped["removed"] is True
+    # Removed from this patron's list, bookmark included, though still owned.
     again = await _call("my_homes", npub=OWNER_NPUB)
-    assert again["total"] == 1 and again["homes"][0]["home"] == "Farmhouse"
-    assert again["homes"][0]["registered"] is False
+    assert again["total"] == 0 and again["homes"] == []
     assert store.rows.get(OWNER_NPUB, []) == []
 
 
@@ -318,3 +317,164 @@ def test_publishing_matches_the_status_pulse():
     assert publishing(now, now - 800, 300) == "late"
     assert publishing(now, now - 10_000, 300) == "silent"
     assert publishing(now, None, 300) == "silent"
+
+
+# ---------------------------------------------------------------------------
+# Removing entries, and folding legacy entries into their home
+# ---------------------------------------------------------------------------
+
+
+def _legacy(snapshot_id: str, taken_at: str) -> dict:
+    """A snapshot from a build before ``home.id``: ``home`` is a bare name."""
+    return {**example(snapshot_id, taken_at), "home": "Farmhouse"}
+
+
+async def test_remove_hides_a_discovered_home_for_this_patron_only(office):
+    farm, _, store, relays = office
+    farm.publish(_with_home("mac", "home-farm", "Farmhouse"))
+    listed = await _call("my_homes", npub=OWNER_NPUB)
+    assert listed["total"] == 1 and listed["homes"][0]["registered"] is False
+    wraps_before = sum(len(v) for v in relays.held.values())
+
+    dropped = await _call("remove_home", home_id="home-farm", npub=OWNER_NPUB)
+    assert dropped["removed"] is True and dropped["key"] == "home-farm"
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 0
+    assert [h["key"] for h in store.hidden[OWNER_NPUB]] == ["home-farm"]
+    # No snapshot was deleted.
+    assert sum(len(v) for v in relays.held.values()) == wraps_before
+    # Another patron's list is untouched.
+    assert store.hidden.get(STRANGER_NPUB, []) == []
+
+
+async def test_a_removed_home_comes_back_when_it_publishes_again(office):
+    farm, _, _, _ = office
+    now = int(time.time())
+    farm.publish(_with_home("mac", "home-farm", "Farmhouse", iso(now - 600)), created_at=now - 600)
+    await _call("remove_home", home_id="home-farm", npub=OWNER_NPUB)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 0
+    farm.publish(_with_home("mac2", "home-farm", "Farmhouse", iso(now + 5)), created_at=now + 5)
+    forget_scan_cache()
+    back = await _call("my_homes", npub=OWNER_NPUB)
+    assert back["total"] == 1 and back["homes"][0]["home_id"] == "home-farm"
+
+
+async def test_a_removed_legacy_entry_stays_gone_until_it_publishes_again(office):
+    farm, _, _, _ = office
+    now = int(time.time())
+    farm.publish(_legacy("old", iso(now - 3600)), created_at=now - 3600)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["homes"][0]["key"] == farm.npub
+    await _call("remove_home", agent_npub=farm.npub, npub=OWNER_NPUB)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 0
+    farm.publish(_legacy("old2", iso(now + 5)), created_at=now + 5)
+    forget_scan_cache()
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 1
+
+
+async def test_remove_needs_proof_and_a_known_entry(office, monkeypatch):
+    farm, _, store, _ = office
+    farm.publish(example("farm"))
+    missing = await _call("remove_home", npub=OWNER_NPUB)
+    assert missing["success"] is False
+    unknown = await _call("remove_home", home_id="no-such-home", npub=OWNER_NPUB)
+    assert unknown["success"] is False and store.hidden.get(OWNER_NPUB, []) == []
+
+    async def denied(_npub: str):
+        return {"success": False, "error": "proof is required"}
+
+    monkeypatch.setattr(server.runtime, "require_caller_proof", denied)
+    out = await _call("remove_home", agent_npub=farm.npub, npub=OWNER_NPUB)
+    assert out["success"] is False and "proof" in out["error"]
+    assert store.hidden.get(OWNER_NPUB, []) == []
+
+
+async def test_adding_a_removed_home_again_brings_it_back(office):
+    farm, _, _, _ = office
+    farm.publish(example("farm"))
+    await _call("remove_home", agent_npub=farm.npub, npub=OWNER_NPUB)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 0
+    await _call("add_home", agent_npub=farm.npub, npub=OWNER_NPUB)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 1
+
+
+async def test_legacy_snapshots_fold_into_the_same_agents_home(office):
+    farm, barn, _, _ = office
+    barn.owners = [OWNER.public_key.hex()]
+    now = int(time.time())
+    # The Mac published before the home-id build, then with it.
+    farm.publish(_legacy("mac-old", iso(now - 7200)), created_at=now - 7200)
+    farm.publish(_with_home("mac-new", "home-farm", "Farmhouse", iso(now - 60)), created_at=now - 60)
+    # The iPad never published an id, so nothing ties it to the home.
+    barn.publish(_legacy("ipad-old", iso(now - 3600)), created_at=now - 3600)
+    listed = await _call("my_homes", npub=OWNER_NPUB)
+    keys = {h["key"] for h in listed["homes"]}
+    assert keys == {"home-farm", barn.npub}
+    home = next(h for h in listed["homes"] if h["key"] == "home-farm")
+    assert home["agent_npubs"] == [farm.npub]
+
+
+async def test_a_removed_legacy_entry_does_not_come_back_once_folded(office):
+    farm, _, _, _ = office
+    now = int(time.time())
+    farm.publish(_legacy("mac-old", iso(now - 7200)), created_at=now - 7200)
+    await _call("remove_home", agent_npub=farm.npub, npub=OWNER_NPUB)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 0
+    farm.publish(_with_home("mac-new", "home-farm", "Farmhouse", iso(now + 5)), created_at=now + 5)
+    forget_scan_cache()
+    listed = await _call("my_homes", npub=OWNER_NPUB)
+    # The legacy entry folded into the home; the home itself was not removed.
+    assert [h["key"] for h in listed["homes"]] == ["home-farm"]
+
+
+async def test_removing_a_home_also_hides_legacy_entries_folded_into_it(office):
+    farm, _, store, _ = office
+    now = int(time.time())
+    farm.publish(_legacy("mac-old", iso(now - 7200)), created_at=now - 7200)
+    farm.publish(_with_home("mac-new", "home-farm", "Farmhouse", iso(now - 60)), created_at=now - 60)
+    await _call("remove_home", home_id="home-farm", npub=OWNER_NPUB)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 0
+    assert {h["key"] for h in store.hidden[OWNER_NPUB]} == {"home-farm", farm.npub}
+
+
+async def test_an_agent_with_two_home_ids_keeps_its_legacy_entry(office):
+    farm, _, _, _ = office
+    farm.publish(_legacy("old", iso(time.time() - 7200)))
+    farm.publish(_with_home("a", "home-a", "Farmhouse"))
+    farm.publish(_with_home("b", "home-b", "Barn"))
+    listed = await _call("my_homes", npub=OWNER_NPUB)
+    assert {h["key"] for h in listed["homes"]} == {"home-a", "home-b", farm.npub}
+
+
+async def test_nip05_falls_back_to_another_agent_of_the_home(office):
+    farm, barn, _, relays = office
+    barn.owners = [OWNER.public_key.hex()]
+    barn.publish_profile("barn@example.com")
+    # The newest publisher has no NIP-05 profile.
+    for events in relays.held.values():
+        events[:] = [e for e in events if not (e.get("kind") == 0 and e.get("pubkey") == farm.hex)]
+    now = int(time.time())
+    barn.publish(_with_home("ipad", "home-farm", "Farmhouse", iso(now - 60)), created_at=now - 60)
+    farm.publish(_with_home("mac", "home-farm", "Farmhouse", iso(now)), created_at=now)
+    [home] = (await _call("my_homes", npub=OWNER_NPUB))["homes"]
+    assert home["agent_npub"] == farm.npub and home["nip05"] == "barn@example.com"
+
+
+def test_the_stored_row_reads_the_old_list_and_the_new_record():
+    from homedata_mcp.homes import split_record
+
+    farm_npub = OWNER_NPUB
+    assert split_record([{"agent_npub": farm_npub, "label": "Farm"}]) == (
+        [{"agent_npub": farm_npub, "label": "Farm"}], [])
+    saved, hidden = split_record({"saved": [{"agent_npub": farm_npub, "label": ""}],
+                                  "hidden": [{"key": "home-farm", "removed_at": 5, "seen_at": 4},
+                                             {"key": "", "removed_at": 5}]})
+    assert saved == [{"agent_npub": farm_npub, "label": ""}]
+    assert hidden == [{"key": "home-farm", "removed_at": 5.0, "seen_at": 4}]
+
+
+async def test_adding_a_removed_home_by_its_agent_brings_the_home_back(office):
+    farm, _, _, _ = office
+    farm.publish(_with_home("mac", "home-farm", "Farmhouse"))
+    await _call("remove_home", home_id="home-farm", npub=OWNER_NPUB)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 0
+    await _call("add_home", agent_npub=farm.npub, npub=OWNER_NPUB)
+    assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 1

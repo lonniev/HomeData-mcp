@@ -1,6 +1,7 @@
 /**
  * Homes: every home this patron owns or saved, with status and last seen.
- * Add by agent npub or NIP-05, rename, remove. Saving never grants a read.
+ * Add by agent npub or NIP-05, rename, remove. Remove takes an entry off
+ * this patron's list only, after a confirm; no snapshot is deleted.
  */
 
 import { useState } from "react";
@@ -28,6 +29,7 @@ export default function Homes() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [renameTo, setRenameTo] = useState("");
   const now = Math.floor(Date.now() / 1000);
 
@@ -152,6 +154,26 @@ export default function Homes() {
                     {t("homes.save")}
                   </button>
                 </div>
+              ) : removing === homeKey(h) ? (
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("homes.remove")}>
+                  <span className="muted text-sm">{t("homes.removeConfirm")}</span>
+                  <button
+                    type="button"
+                    className="chip"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await removeHome(h);
+                        setRemoving(null);
+                      })
+                    }
+                  >
+                    {t("homes.remove")}
+                  </button>
+                  <button type="button" className="chip" disabled={busy} onClick={() => setRemoving(null)}>
+                    {t("homes.cancel")}
+                  </button>
+                </div>
               ) : (
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -164,11 +186,15 @@ export default function Homes() {
                   >
                     {t("homes.rename")}
                   </button>
-                  {h.registered && (
-                    <button type="button" className="chip" disabled={busy} onClick={() => void run(() => removeHome(h.agent_npub).then(() => {}))}>
-                      {t("homes.remove")}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      setRemoving(homeKey(h));
+                    }}
+                  >
+                    {t("homes.remove")}
+                  </button>
                 </div>
               )}
             </li>

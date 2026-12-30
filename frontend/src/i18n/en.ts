@@ -125,6 +125,8 @@ export const en = {
   "homes.nip05": "NIP-05",
   "homes.rename": "Rename",
   "homes.remove": "Remove",
+  "homes.removeConfirm": "Remove this entry from your list? Its snapshots are not deleted.",
+  "homes.cancel": "Cancel",
   "homes.save": "Save",
   "homes.failed": "The homes list could not be read just now.",
   "homes.notOwner": "Saved, but this npub is not an owner of that home. Add it in the HomeData app.",

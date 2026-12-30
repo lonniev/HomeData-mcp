@@ -121,6 +121,8 @@ const words: Translation = {
   "homes.nip05": "NIP-05",
   "homes.rename": "重命名",
   "homes.remove": "移除",
+  "homes.removeConfirm": "要从你的列表中移除此项吗？其快照不会被删除。",
+  "homes.cancel": "取消",
   "homes.save": "保存",
   "homes.failed": "暂时无法读取住宅列表。",
   "homes.notOwner": "已保存,但此 npub 不是该住宅的所有者。请在 HomeData 应用中添加。",
