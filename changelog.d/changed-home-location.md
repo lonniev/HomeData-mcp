@@ -1,0 +1,1 @@
+- Snapshots may carry the Home location as home_location. The reader uses that field when it is present, and still reads agent_location for one release. The Status page keeps returning it as agent_location.

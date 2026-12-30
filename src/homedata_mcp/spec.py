@@ -130,6 +130,8 @@ def home_group_key(home_id: str, agent_npub: str) -> str:
 
 
 #: Snapshot content field for where the agent runs (SPEC.md, "Agent location").
+HOME_LOCATION_FIELD = "home_location"
+#: The same value, written for one release under the old name.
 AGENT_LOCATION_FIELD = "agent_location"
 #: Decimal places a precision keeps; a reader re-rounds, so ``city`` can never say more.
 LOCATION_DECIMALS = {"city": 1, "exact": 5}
@@ -149,7 +151,7 @@ def parse_location(content: dict[str, Any]) -> dict[str, Any] | None:
     Untrusted: anything out of shape gives None, a ``city`` fix is rounded
     to 0.1° whatever the agent sent, and the place is trimmed.
     """
-    raw = content.get(AGENT_LOCATION_FIELD)
+    raw = content[HOME_LOCATION_FIELD] if HOME_LOCATION_FIELD in content else content.get(AGENT_LOCATION_FIELD)
     if not isinstance(raw, dict):
         return None
     lat, lon = _coordinate(raw.get("lat"), 90), _coordinate(raw.get("lon"), 180)
