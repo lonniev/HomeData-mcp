@@ -111,6 +111,7 @@ const words: Translation = {
   "homes.switch": "घर",
   "homes.unnamed": "घर",
   "homes.add": "जोड़ें",
+  "homes.addHome": "घर जोड़ें",
   "homes.addLabel": "एजेंट का npub या NIP-05",
   "homes.label": "नाम",
   "homes.labelPlaceholder": "छोटा नाम",

@@ -111,6 +111,7 @@ const words: Translation = {
   "homes.switch": "住宅",
   "homes.unnamed": "住宅",
   "homes.add": "添加",
+  "homes.addHome": "添加住宅",
   "homes.addLabel": "代理的 npub 或 NIP-05",
   "homes.label": "名称",
   "homes.labelPlaceholder": "短名称",

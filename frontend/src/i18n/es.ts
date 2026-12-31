@@ -111,6 +111,7 @@ const words: Translation = {
   "homes.switch": "Casa",
   "homes.unnamed": "Casa",
   "homes.add": "Añadir",
+  "homes.addHome": "Añadir casa",
   "homes.addLabel": "npub o NIP-05 del agente",
   "homes.label": "Nombre",
   "homes.labelPlaceholder": "Nombre corto",

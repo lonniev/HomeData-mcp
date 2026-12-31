@@ -111,6 +111,7 @@ const words: Translation = {
   "homes.switch": "ホーム",
   "homes.unnamed": "ホーム",
   "homes.add": "追加",
+  "homes.addHome": "ホームを追加",
   "homes.addLabel": "エージェントの npub または NIP-05",
   "homes.label": "名前",
   "homes.labelPlaceholder": "短い名前",
