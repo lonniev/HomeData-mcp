@@ -82,8 +82,8 @@ export default function Home() {
             </p>
           )}
         </div>
-        <PaidAction tool="latest_snapshot" label={t("home.latest")} tip={t("home.latestTip")} icon={<RefreshCw size={16} aria-hidden />} busy={busy} primary onRun={read(latestSnapshot)} />
-        <PaidAction tool="live_snapshot" label={t("home.live")} tip={t("home.liveTip")} icon={<Zap size={16} aria-hidden />} busy={busy} onRun={read(liveSnapshot)} />
+        <PaidAction label={t("home.latest")} tip={t("home.latestTip")} icon={<RefreshCw size={16} aria-hidden />} busy={busy} primary onRun={read(latestSnapshot)} />
+        <PaidAction label={t("home.live")} tip={t("home.liveTip")} icon={<Zap size={16} aria-hidden />} busy={busy} onRun={read(liveSnapshot)} />
         <span className="inline-flex rounded-full border border-[var(--tb-line)] p-0.5" role="group" aria-label={t("home.units")}>
           {(["F", "C"] as const).map((u) => (
             <button key={u} type="button" onClick={() => pickUnit(u)} aria-pressed={temp === u} className={`rounded-full px-3 py-1 text-sm ${temp === u ? "bg-[var(--tb-accent)] text-[var(--tb-on-accent)]" : ""}`}>
