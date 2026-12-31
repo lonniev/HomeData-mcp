@@ -3,13 +3,11 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const snapshotHistory = vi.fn();
-const priceOf = vi.fn();
 
 const TEST_AGENT = "npub1xunf43pukyqhp2lee67y9d77zgdxdccc85g42y659y27k6e9tkjs8q54v0";
 
 vi.mock("../lib/mcp.ts", () => ({
   snapshotHistory: (a: unknown) => snapshotHistory(a),
-  priceOf: (t: string) => priceOf(t),
 }));
 vi.mock("../lib/homes.ts", () => ({
   useHomes: () => ({
@@ -29,7 +27,6 @@ await registerHomeData();
 beforeEach(() => {
   forgetHistory();
   snapshotHistory.mockReset();
-  priceOf.mockReset().mockResolvedValue(3);
 });
 
 describe("History", () => {

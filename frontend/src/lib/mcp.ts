@@ -3,16 +3,8 @@
  * package prefixes `homedata_` and, for a signed-in owner, adds the npub.
  */
 
-import { callTool, checkPrice, redact } from "@tollbooth-dpyc/web";
+import { callTool, redact } from "@tollbooth-dpyc/web";
 
-/** The frozen UUIDs this operator prices its metered tools under. */
-export const TOOL_ID = {
-  latest_snapshot: "9ecefc16-9bb8-419f-8685-b8007128b5e2",
-  live_snapshot: "e6742270-5829-4920-be7f-388ff0e7057c",
-  snapshot_history: "270333ea-9b4a-450e-b5f2-2bf90c9bb5d0",
-} as const;
-
-export type PaidTool = keyof typeof TOOL_ID;
 
 interface Refusal {
   success?: boolean;
@@ -211,9 +203,4 @@ export async function liveSnapshot(home: { home_id?: string; agent_npub: string 
 
 export async function snapshotHistory(home: { home_id?: string; agent_npub: string }): Promise<History> {
   return refuse(await callTool<History>("snapshot_history", homeArgs(home), { timeoutMs: 60_000 }), "snapshot_history");
-}
-
-/** The fare for a metered tool in sats; null when unreadable (show no price rather than invent one). */
-export function priceOf(tool: PaidTool): Promise<number | null> {
-  return checkPrice(TOOL_ID[tool]);
 }

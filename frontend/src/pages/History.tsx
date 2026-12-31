@@ -79,7 +79,7 @@ export default function History() {
             </p>
           )}
         </div>
-        <PaidAction tool="snapshot_history" label={t("history.load")} tip={t("history.loadTip")} icon={<ChartLine size={16} aria-hidden />} busy={busy} primary onRun={load} />
+        <PaidAction label={t("history.load")} tip={t("history.loadTip")} icon={<ChartLine size={16} aria-hidden />} busy={busy} primary onRun={load} />
       </header>
 
       {error && <ReadError title={error} />}
