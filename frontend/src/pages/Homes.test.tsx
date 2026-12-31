@@ -175,6 +175,20 @@ describe("Homes", () => {
       expect(toggle()).toHaveFocus();
     });
 
+    it("puts Add and Cancel in the header row beside the Add home title, above the inputs", () => {
+      homesState.homes = [card({})];
+      show();
+      const panel = open();
+      const title = within(panel).getByRole("heading", { name: "Add home" });
+      const header = title.parentElement!;
+      expect(within(header).getAllByRole("button").map((button) => button.textContent)).toEqual(["Add", "Cancel"]);
+      expect(panel.firstElementChild).toBe(header);
+      expect(header.contains(agentInput())).toBe(false);
+      expect(within(panel).getAllByRole("button", { name: /^(Add|Cancel)$/ })).toHaveLength(2);
+      expect(panel.lastElementChild).toBe(shortName());
+      expect(within(header).getByRole("button", { name: "Add" })).toBeDisabled();
+    });
+
     it("adds the first home, then collapses and restores focus after the list reloads", async () => {
       const view = show();
       open();

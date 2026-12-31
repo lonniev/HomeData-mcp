@@ -116,7 +116,27 @@ export default function Homes() {
         }
       }}
     >
-      <h2 id={`${addId}-title`} className="text-sm font-semibold">{t("homes.addHome")}</h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id={`${addId}-title`} className="text-sm font-semibold">{t("homes.addHome")}</h2>
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            className="chip chip-accent w-fit"
+            disabled={busy || !adding}
+            onClick={() =>
+              void run(async () => {
+                await addHome(adding, label);
+                closeAdd();
+              })
+            }
+          >
+            {t("homes.add")}
+          </button>
+          <button type="button" className="chip" disabled={busy} onClick={cancelAdd}>
+            {t("homes.cancel")}
+          </button>
+        </div>
+      </div>
       <NpubField value={adding} label={t("homes.addLabel")} placeholder="name@domain" onChange={setAdding} />
       <input
         className="field"
@@ -125,24 +145,6 @@ export default function Homes() {
         placeholder={t("homes.labelPlaceholder")}
         aria-label={t("homes.label")}
       />
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="chip chip-accent w-fit"
-          disabled={busy || !adding}
-          onClick={() =>
-            void run(async () => {
-              await addHome(adding, label);
-              closeAdd();
-            })
-          }
-        >
-          {t("homes.add")}
-        </button>
-        <button type="button" className="chip" disabled={busy} onClick={cancelAdd}>
-          {t("homes.cancel")}
-        </button>
-      </div>
     </section>
   );
 
