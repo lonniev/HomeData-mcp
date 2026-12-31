@@ -115,6 +115,7 @@ export const en = {
   "homes.switch": "Home",
   "homes.unnamed": "Home",
   "homes.add": "Add",
+  "homes.addHome": "Add home",
   "homes.addLabel": "Agent npub or NIP-05",
   "homes.label": "Label",
   "homes.labelPlaceholder": "Short name",

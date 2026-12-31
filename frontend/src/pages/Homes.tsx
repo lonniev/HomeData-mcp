@@ -4,7 +4,8 @@
  * this patron's list only, after a confirm; no snapshot is deleted.
  */
 
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Plus } from "lucide-react";
 import { NpubField, useTimezone } from "@tollbooth-dpyc/web/react";
 import EmptyHomes from "../components/EmptyHomes.tsx";
 import LoadingQuotes from "../components/LoadingQuotes.tsx";
@@ -24,6 +25,11 @@ export default function Homes() {
   const t = useT();
   const [, zone] = useTimezone();
   const { homes, selected, loading, error, select, reload } = useHomes();
+  const [addOpen, setAddOpen] = useState(false);
+  const addId = useId();
+  const addToggle = useRef<HTMLButtonElement>(null);
+  const addPanel = useRef<HTMLElement>(null);
+  const addFocus = useRef<"input" | "toggle" | null>(null);
   const [adding, setAdding] = useState("");
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,6 +38,34 @@ export default function Homes() {
   const [removing, setRemoving] = useState<string | null>(null);
   const [renameTo, setRenameTo] = useState("");
   const now = Math.floor(Date.now() / 1000);
+  const waiting = loading && homes.length === 0;
+
+  // A reload of an empty list briefly shows the loading page; focus once the page is back.
+  useEffect(() => {
+    if (waiting || !addFocus.current) return;
+    if (addFocus.current === "input") {
+      addPanel.current?.querySelector("input")?.focus();
+    } else {
+      if (busy) return;
+      addToggle.current?.focus();
+    }
+    addFocus.current = null;
+  }, [addOpen, waiting, busy]);
+
+  const openAdd = () => {
+    addFocus.current = "input";
+    setAddOpen(true);
+  };
+  const closeAdd = () => {
+    addFocus.current = "toggle";
+    setAdding("");
+    setLabel("");
+    setAddOpen(false);
+  };
+  const cancelAdd = () => {
+    setFailed(false);
+    closeAdd();
+  };
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -46,7 +80,7 @@ export default function Homes() {
     }
   };
 
-  if (loading && homes.length === 0) {
+  if (waiting) {
     return (
       <div className="page">
         <LoadingQuotes heading={t("homes.loading")} />
@@ -54,9 +88,55 @@ export default function Homes() {
     );
   }
 
-  const addForm = (
-    <section className="card grid gap-3 p-4">
-      <h2 className="text-sm font-semibold">{t("homes.add")}</h2>
+  const addButton = (
+    <button
+      ref={addToggle}
+      type="button"
+      className={`chip w-fit ${addOpen ? "chip-on" : "chip-accent"}`}
+      aria-expanded={addOpen}
+      aria-controls={addOpen ? addId : undefined}
+      disabled={busy}
+      onClick={() => (addOpen ? cancelAdd() : openAdd())}
+    >
+      <Plus size={16} aria-hidden />
+      {t("homes.addHome")}
+    </button>
+  );
+
+  const addForm = addOpen && (
+    <section
+      ref={addPanel}
+      id={addId}
+      className="card grid gap-3 p-4"
+      aria-labelledby={`${addId}-title`}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !busy) {
+          e.stopPropagation();
+          cancelAdd();
+        }
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id={`${addId}-title`} className="text-sm font-semibold">{t("homes.addHome")}</h2>
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            className="chip chip-accent w-fit"
+            disabled={busy || !adding}
+            onClick={() =>
+              void run(async () => {
+                await addHome(adding, label);
+                closeAdd();
+              })
+            }
+          >
+            {t("homes.add")}
+          </button>
+          <button type="button" className="chip" disabled={busy} onClick={cancelAdd}>
+            {t("homes.cancel")}
+          </button>
+        </div>
+      </div>
       <NpubField value={adding} label={t("homes.addLabel")} placeholder="name@domain" onChange={setAdding} />
       <input
         className="field"
@@ -65,20 +145,6 @@ export default function Homes() {
         placeholder={t("homes.labelPlaceholder")}
         aria-label={t("homes.label")}
       />
-      <button
-        type="button"
-        className="chip chip-accent w-fit"
-        disabled={busy || !adding}
-        onClick={() =>
-          void run(async () => {
-            await addHome(adding, label);
-            setAdding("");
-            setLabel("");
-          })
-        }
-      >
-        {t("homes.add")}
-      </button>
     </section>
   );
 
@@ -87,6 +153,7 @@ export default function Homes() {
       <>
         <EmptyHomes />
         <div className="page grid gap-4">
+          {addButton}
           {failed && <ReadError title={t("homes.failed")} />}
           {addForm}
         </div>
@@ -96,8 +163,9 @@ export default function Homes() {
 
   return (
     <div className="page grid gap-4">
-      <header className="flex flex-wrap items-end gap-3">
+      <header className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-2xl font-semibold">{t("nav.homes")}</h1>
+        {addButton}
       </header>
 
       {(error || failed) && <ReadError title={t("homes.failed")} />}
