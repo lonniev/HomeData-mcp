@@ -20,10 +20,13 @@ carry the same `home.id` are one home. Older snapshots with no `home.id`
 still group by agent npub. The operator:
 
 1. finds the agent's relays from the agent's NIP-65 relay list;
-2. asks those relays for the kind 1059 gift wraps addressed to its own npub
-   in the window asked for (the agent's wraps carry their real time);
-3. opens each one and keeps it only when the seal is signed by that agent;
-4. reads each device event, and builds the home from the newest event of each device; and
+2. asks those relays for the kind 1059 gift wraps addressed to its own npub,
+   only those newer than the newest wrap it already fetched (the first call
+   reads the whole window; the agent's wraps carry their real time);
+3. opens each one, keeps it only when the seal is signed by that agent, and
+   merges it into the bounded subset of Device Reports it holds in process;
+4. builds the home from the held Device Reports that carry its `home.id`,
+   taking the newest report of each device, and returns at once; and
 5. serves the newest only when the caller's npub is in its `owners`
    (or, for `home_status` and `my_homes`, in its `readers`).
    Anyone else is refused, and the call is refunded.

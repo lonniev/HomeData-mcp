@@ -104,7 +104,7 @@ async def test_reader_identity_without_a_home_names_only_the_reader(home):
 async def test_an_owner_gets_the_whole_home(home, ledger):
     home.publish(example("s1"))
     out = await _call("latest_snapshot", agent_npub=home.npub, npub=OWNER_NPUB)
-    assert out["snapshot_id"] == "s1" and "complete" not in out
+    assert "snapshot_id" not in out and "complete" not in out
     assert len(out["devices"]) == 2 and out["devices"][0]["readings"]
     assert ledger["refunds"] == []
 
@@ -152,7 +152,7 @@ async def test_list_devices_refuses_a_non_owner(home, ledger):
 async def test_live_snapshot_wakes_the_agent_for_an_owner(home, ledger):
     home.publish(example("periodic"))
     out = await _call("live_snapshot", agent_npub=home.npub, wait_seconds=5, npub=OWNER_NPUB)
-    assert out["snapshot_id"] != "periodic" and len(out["devices"]) == 2
+    assert out["taken_at"] > example()["taken_at"] and len(out["devices"]) == 2
     assert ledger["refunds"] == [] and len(_wakes(home)) == 1
 
 

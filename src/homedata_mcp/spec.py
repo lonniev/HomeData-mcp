@@ -1,8 +1,8 @@
 """HomeData's event format, as a reader sees it.
 
 The contract is SPEC.md in lonniev/HomeData-agent; this module is the
-reader's half of it. Each device arrives as its own event; the events of
-one snapshot share its ``snapshot_id``. Everything here comes from the
+reader's half of it. Each device arrives as its own Device Report, and the
+report's ``home.id`` says which home it belongs to. Everything here comes from the
 relays and is treated as untrusted: a rumor that does not have the shape is
 skipped, never raised on.
 
@@ -46,13 +46,14 @@ READER = "reader"
 
 @dataclass
 class Snapshot:
-    """One device event: a snapshot's fields and the one device it carries.
+    """One Device Report: one device with its room and readings, and its home.
 
-    ``devices`` holds that device, or nothing for the event a home with no
-    included devices publishes.
+    ``devices`` holds that one device, so the home view can merge reports
+    the same way it merged snapshots.
     """
 
-    snapshot_id: str
+    #: The rumor id, which tells one report from another.
+    report_id: str
     taken_at: str
     home: str
     agent: dict[str, Any]
@@ -76,7 +77,6 @@ class Snapshot:
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "snapshot_id": self.snapshot_id,
             "taken_at": self.taken_at,
             "home": self.home,
             "home_id": self.home_id,
@@ -171,8 +171,8 @@ def _pubkeys(content: dict[str, Any], key: str) -> frozenset[str]:
     return frozenset(k.lower() for k in keys if isinstance(k, str))
 
 
-def _device_event(rumor: dict[str, Any]) -> tuple[dict[str, Any], set[str]] | None:
-    """(content, wake ids) for one device event rumor, or None if it is not one."""
+def _device_report(rumor: dict[str, Any]) -> tuple[dict[str, Any], set[str]] | None:
+    """(content, wake ids) for one Device Report rumor, or None if it is not one."""
     tags = rumor.get("tags")
     if rumor.get("kind") != SNAPSHOT_KIND or not isinstance(tags, list):
         return None
@@ -181,8 +181,8 @@ def _device_event(rumor: dict[str, Any]) -> tuple[dict[str, Any], set[str]] | No
     try:
         content = json.loads(rumor.get("content", ""))
         if not (isinstance(content, dict) and content.get("v") == SPEC_VERSION
-                and isinstance(content.get("snapshot_id"), str)
-                and (content.get("device") is None or isinstance(content.get("device"), dict))):
+                and isinstance(rumor.get("id"), str)
+                and isinstance(content.get("device"), dict)):
             return None
         _time(content["taken_at"])
     except (TypeError, ValueError, KeyError, AttributeError):
@@ -192,17 +192,17 @@ def _device_event(rumor: dict[str, Any]) -> tuple[dict[str, Any], set[str]] | No
 
 
 def assemble(rumors: list[dict[str, Any]]) -> list[Snapshot]:
-    """Device event rumors as snapshots, newest first. Nothing is joined."""
+    """Device Report rumors as reports, newest first. Each stands alone."""
     snapshots = []
     for rumor in rumors:
-        parsed = _device_event(rumor)
+        parsed = _device_report(rumor)
         if parsed is None:
             continue
         content, wakes = parsed
         home_id, home_name = parse_home(content)
         device = content.get("device")
         snapshots.append(Snapshot(
-            snapshot_id=content["snapshot_id"],
+            report_id=rumor["id"],
             taken_at=content["taken_at"],
             home=home_name,
             home_id=home_id,
@@ -210,26 +210,24 @@ def assemble(rumors: list[dict[str, Any]]) -> list[Snapshot]:
             owners=_pubkeys(content, "owners"),
             readers=_pubkeys(content, "readers"),
             location=parse_location(content),
-            devices=[device] if isinstance(device, dict) else [],
+            devices=[device],
             wakes=wakes,
         ))
     return sorted(snapshots, key=lambda s: _time(s.taken_at), reverse=True)
 
 
-def snapshot_times(snapshots: list[Snapshot]) -> list[int]:
-    """When each snapshot was taken, newest first, once however many device events it has."""
-    seen: set[str] = set()
-    times = []
-    for snap in snapshots:
-        if snap.snapshot_id not in seen:
-            seen.add(snap.snapshot_id)
-            times.append(epoch(snap.taken_at))
-    return times
+def report_times(reports: list[Snapshot]) -> list[int]:
+    """When reports were made, newest first, once per distinct ``taken_at``.
+
+    The reports of one publish share its ``taken_at``, so this is one time
+    per publish, which is what the publishing gap measures.
+    """
+    return list(dict.fromkeys(epoch(r.taken_at) for r in reports))
 
 
-def snapshot_count(snapshots: list[Snapshot]) -> int:
-    """How many snapshots these device events belong to."""
-    return len({snap.snapshot_id for snap in snapshots})
+def publish_count(reports: list[Snapshot]) -> int:
+    """How many publishes these reports came from: distinct ``taken_at`` values."""
+    return len({r.taken_at for r in reports})
 
 
 def device_summary(device: dict[str, Any]) -> dict[str, Any]:

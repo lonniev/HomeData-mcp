@@ -14,9 +14,9 @@ from homedata_mcp.spec import (
     merge_devices,
     parse_home,
     parse_location,
+    publish_count,
+    report_times,
     series,
-    snapshot_count,
-    snapshot_times,
     typical_gap,
 )
 from tests.helpers import EXAMPLE, example
@@ -34,8 +34,9 @@ def _rumor(content, version="2", wakes=(), kind=SNAPSHOT_KIND):
         devices = content["devices"]
         content = _one(content, devices[0] if devices else None)
     tags = [["v", version], *(["wake", w] for w in wakes)]
-    return {"kind": kind, "tags": tags,
-            "content": content if isinstance(content, str) else json.dumps(content)}
+    body = content if isinstance(content, str) else json.dumps(content)
+    return {"kind": kind, "tags": tags, "content": body, "id": f"rumor-{hash((body, tuple(wakes))) & 0xffffffff:x}"}
+
 
 
 def _rumors(content, **more):
@@ -58,29 +59,27 @@ def test_each_device_event_stands_alone_and_the_newest_per_device_makes_the_home
     assert len(events) == 2
     snaps = assemble(events)
     assert [d["room"] for snap in snaps for d in snap.devices] == ["Mudroom", "Barn"]
-    assert {snap.snapshot_id for snap in snaps} == {EXAMPLE["snapshot_id"]}
     # Only the barn's event arrived: the mudroom is simply not in this snapshot.
     [barn] = assemble(events[1:])
     assert [d["room"] for d in barn.devices] == ["Barn"]
 
 
-def test_a_home_with_no_devices_is_one_event_without_a_device():
-    [snap] = assemble(_rumors(example() | {"devices": []}))
-    assert snap.devices == [] and snap.home == "Farmhouse"
+def test_an_event_without_a_device_is_not_a_report():
+    assert assemble(_rumors(example() | {"devices": []})) == []
 
 
 def test_snapshots_are_counted_once_however_many_device_events_they_have():
     snaps = assemble(_rumors(example("a", "2026-12-28T23:00:00Z")) + _rumors(example("b", "2026-12-28T23:05:00Z")))
     assert len(snaps) == 4
-    assert snapshot_count(snaps) == 2
-    assert snapshot_times(snaps) == [epoch("2026-12-28T23:05:00Z"), epoch("2026-12-28T23:00:00Z")]
+    assert publish_count(snaps) == 2
+    assert report_times(snaps) == [epoch("2026-12-28T23:05:00Z"), epoch("2026-12-28T23:00:00Z")]
 
 
 def test_newest_first_and_wake_ids_are_kept():
     older = _rumor(example("a", "2026-12-28T23:00:00Z"))
     newer = _rumor(example("b", "2026-12-28T23:05:00Z"), wakes=("w1", "w2"))
     snaps = assemble([older, newer])
-    assert [s.snapshot_id for s in snaps] == ["b", "a"]
+    assert [s.taken_at for s in snaps] == ["2026-12-28T23:05:00Z", "2026-12-28T23:00:00Z"]
     assert snaps[0].wakes == {"w1", "w2"}
 
 

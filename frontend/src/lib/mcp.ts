@@ -83,7 +83,6 @@ export interface Device {
 }
 
 export interface Snapshot extends Refusal {
-  snapshot_id: string;
   taken_at: string;
   home: string;
   devices: Device[];

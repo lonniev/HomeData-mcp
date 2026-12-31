@@ -41,7 +41,7 @@ class NoRelays(ValueError):
 @dataclass
 class Presence:
     """Where a home's snapshots are: its relays, its snapshots newest first,
-    and the relays that returned each one, by ``snapshot_id``."""
+    and the relays that returned each one, by report id."""
 
     relays: list[str]
     snapshots: list[Snapshot]
@@ -131,7 +131,7 @@ class HomeReader:
         for url, wraps in zip(relays, answers, strict=True):
             self._open(wraps, opened)
             for snap in self._assemble((opened[str(w.get("id"))] for w in wraps), since):
-                held_by.setdefault(snap.snapshot_id, set()).add(url)
+                held_by.setdefault(snap.report_id, set()).add(url)
         return Presence(relays=relays, snapshots=self._assemble(opened.values(), since), held_by=held_by)
 
     async def wake(self, timeout: float) -> list[Snapshot]:
