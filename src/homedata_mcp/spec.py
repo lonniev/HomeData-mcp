@@ -1,8 +1,8 @@
 """HomeData's event format, as a reader sees it.
 
 The contract is SPEC.md in lonniev/HomeData-agent; this module is the
-reader's half of it. A snapshot may arrive in parts that share one
-``snapshot_id``; ``assemble`` joins them. Everything here comes from the
+reader's half of it. Each device arrives as its own event; the events of
+one snapshot share its ``snapshot_id``. Everything here comes from the
 relays and is treated as untrusted: a rumor that does not have the shape is
 skipped, never raised on.
 
@@ -20,7 +20,9 @@ from typing import Any
 
 SNAPSHOT_KIND = 4360
 WAKE_KIND = 4361
-SPEC_VERSION = 1
+SPEC_VERSION = 2
+#: A wake rumor's ``v`` tag. Wakes did not change with snapshot version 2.
+WAKE_VERSION = 1
 
 #: Snapshot content field for the home. The current shape is
 #: ``home: {id, name}``. ``id`` is an opaque string: readers compare it
@@ -44,13 +46,16 @@ READER = "reader"
 
 @dataclass
 class Snapshot:
-    """One whole-home snapshot, joined from the parts that arrived."""
+    """One device event: a snapshot's fields and the one device it carries.
+
+    ``devices`` holds that device, or nothing for the event a home with no
+    included devices publishes.
+    """
 
     snapshot_id: str
     taken_at: str
     home: str
     agent: dict[str, Any]
-    parts_of: int
     #: Opaque home id from ``home.id``; empty when the snapshot has none.
     home_id: str = ""
     #: Hex pubkeys the agent names as the home's owners; they are served everything.
@@ -60,22 +65,14 @@ class Snapshot:
     readers: frozenset[str] = frozenset()
     #: Where the agent runs, from ``agent_location``; None when not shared.
     location: dict[str, Any] | None = None
-    parts: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+    devices: list[dict[str, Any]] = field(default_factory=list)
     wakes: set[str] = field(default_factory=set)
-
-    @property
-    def devices(self) -> list[dict[str, Any]]:
-        return [d for n in sorted(self.parts) for d in self.parts[n]]
 
     def role_of(self, caller_hex: str) -> str:
         """``owner``, ``reader``, or empty when this snapshot does not name ``caller_hex``."""
         if caller_hex in self.owners:
             return OWNER
         return READER if caller_hex in self.readers else ""
-
-    @property
-    def parts_missing(self) -> list[int]:
-        return [n for n in range(1, self.parts_of + 1) if n not in self.parts]
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -85,8 +82,6 @@ class Snapshot:
             "home_id": self.home_id,
             "agent": self.agent,
             "agent_location": self.location,
-            "complete": not self.parts_missing,
-            "parts_missing": self.parts_missing,
             "devices": self.devices,
         }
 
@@ -176,51 +171,65 @@ def _pubkeys(content: dict[str, Any], key: str) -> frozenset[str]:
     return frozenset(k.lower() for k in keys if isinstance(k, str))
 
 
-def _part(rumor: dict[str, Any]) -> tuple[dict[str, Any], int, int, set[str]] | None:
-    """(content, part, of, wake ids) for one snapshot rumor, or None if it is not one."""
+def _device_event(rumor: dict[str, Any]) -> tuple[dict[str, Any], set[str]] | None:
+    """(content, wake ids) for one device event rumor, or None if it is not one."""
     tags = rumor.get("tags")
     if rumor.get("kind") != SNAPSHOT_KIND or not isinstance(tags, list):
         return None
-    version, part = _tag(tags, "v"), _tag(tags, "part")
-    if version != ["v", str(SPEC_VERSION)] or part is None or len(part) < 3:
+    if _tag(tags, "v") != ["v", str(SPEC_VERSION)]:
         return None
     try:
-        n, of = int(part[1]), int(part[2])
         content = json.loads(rumor.get("content", ""))
         if not (isinstance(content, dict) and content.get("v") == SPEC_VERSION
                 and isinstance(content.get("snapshot_id"), str)
-                and isinstance(content.get("devices"), list) and 1 <= n <= of):
+                and (content.get("device") is None or isinstance(content.get("device"), dict))):
             return None
         _time(content["taken_at"])
     except (TypeError, ValueError, KeyError, AttributeError):
         return None
     wakes = {t[1] for t in tags if isinstance(t, list) and len(t) > 1 and t[0] == "wake"}
-    return content, n, of, wakes
+    return content, wakes
 
 
 def assemble(rumors: list[dict[str, Any]]) -> list[Snapshot]:
-    """Snapshot rumors joined into snapshots, newest first."""
-    snapshots: dict[str, Snapshot] = {}
+    """Device event rumors as snapshots, newest first. Nothing is joined."""
+    snapshots = []
     for rumor in rumors:
-        parsed = _part(rumor)
+        parsed = _device_event(rumor)
         if parsed is None:
             continue
-        content, n, of, wakes = parsed
+        content, wakes = parsed
         home_id, home_name = parse_home(content)
-        snap = snapshots.setdefault(content["snapshot_id"], Snapshot(
+        device = content.get("device")
+        snapshots.append(Snapshot(
             snapshot_id=content["snapshot_id"],
             taken_at=content["taken_at"],
             home=home_name,
             home_id=home_id,
             agent=content.get("agent") if isinstance(content.get("agent"), dict) else {},
-            parts_of=of,
             owners=_pubkeys(content, "owners"),
             readers=_pubkeys(content, "readers"),
             location=parse_location(content),
+            devices=[device] if isinstance(device, dict) else [],
+            wakes=wakes,
         ))
-        snap.parts[n] = [d for d in content["devices"] if isinstance(d, dict)]
-        snap.wakes |= wakes
-    return sorted(snapshots.values(), key=lambda s: _time(s.taken_at), reverse=True)
+    return sorted(snapshots, key=lambda s: _time(s.taken_at), reverse=True)
+
+
+def snapshot_times(snapshots: list[Snapshot]) -> list[int]:
+    """When each snapshot was taken, newest first, once however many device events it has."""
+    seen: set[str] = set()
+    times = []
+    for snap in snapshots:
+        if snap.snapshot_id not in seen:
+            seen.add(snap.snapshot_id)
+            times.append(epoch(snap.taken_at))
+    return times
+
+
+def snapshot_count(snapshots: list[Snapshot]) -> int:
+    """How many snapshots these device events belong to."""
+    return len({snap.snapshot_id for snap in snapshots})
 
 
 def device_summary(device: dict[str, Any]) -> dict[str, Any]:

@@ -62,7 +62,6 @@ const words: Translation = {
   "home.units": "तापमान की इकाई",
   "home.takenAt": "{{when}} को लिया गया",
   "home.deviceCount": "डिवाइस: {{count}}",
-  "home.partial": "इस स्नैपशॉट का एक हिस्सा गायब है, इसलिए कुछ डिवाइस शायद न दिखें।",
   "home.empty": "कमरे देखने के लिए नवीनतम या अभी पढ़ें चुनें।",
   "home.loading": "घर पढ़ा जा रहा है…",
   "home.readFailed": "अभी घर नहीं पढ़ा जा सका।",

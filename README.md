@@ -23,7 +23,7 @@ still group by agent npub. The operator:
 2. asks those relays for the kind 1059 gift wraps addressed to its own npub
    in the window asked for (the agent's wraps carry their real time);
 3. opens each one and keeps it only when the seal is signed by that agent;
-4. joins the parts into snapshots; and
+4. reads each device event, and builds the home from the newest event of each device; and
 5. serves the newest only when the caller's npub is in its `owners`
    (or, for `home_status` and `my_homes`, in its `readers`).
    Anyone else is refused, and the call is refunded.

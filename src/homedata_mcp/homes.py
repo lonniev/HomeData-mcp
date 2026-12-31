@@ -30,6 +30,8 @@ from homedata_mcp.spec import (
     assemble,
     epoch,
     home_group_key,
+    merge_devices,
+    snapshot_times,
     typical_gap,
 )
 
@@ -96,7 +98,7 @@ def freshness(agents: dict[str, list[Snapshot]], now: float) -> dict[str, Any]:
     """
     rows = []
     for agent_hex, snaps in agents.items():
-        times = [epoch(s.taken_at) for s in snaps]
+        times = snapshot_times(snaps)
         gap = typical_gap(times)
         rows.append({"agent_npub": hex_to_npub(agent_hex),
                      "platform": snaps[0].agent.get("platform"), "version": snaps[0].agent.get("version"),
@@ -494,7 +496,7 @@ async def describe_home(*, io: RelayIO, agents: dict[str, list[Snapshot]],
         "home": home_name,
         "nip05": nip05,
         "last_snapshot_at": pulse["last_snapshot_at"],
-        "device_count": len(readable.devices) if readable else None,
+        "device_count": len(merge_devices([s for own in agents.values() for s in own])) if readable else None,
         "publishing": pulse["publishing"],
         "role": role,
         "owned": role == OWNER,

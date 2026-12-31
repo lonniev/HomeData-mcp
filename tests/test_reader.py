@@ -31,8 +31,9 @@ async def test_latest_is_the_newest_snapshot_addressed_here(reader, agent, relay
     now = int(time.time())
     agent.publish(example("old", iso(now - 600)), created_at=now - 600)
     agent.publish(example("new", iso(now - 60)), created_at=now - 60)
-    [snap, _] = await reader.recent(3600)
-    assert snap.snapshot_id == "new"
+    snaps = await reader.recent(3600)
+    snap = snaps[0]
+    assert snap.snapshot_id == "new" and {s.snapshot_id for s in snaps} == {"new", "old"}
     urls, query = relays.queries[-1]
     assert urls == AGENT_RELAYS
     assert query["#p"] == [reader.reader_hex] and query["kinds"] == [1059]
@@ -44,8 +45,8 @@ async def test_the_window_is_real_time_with_no_lookback(reader, agent, relays):
     now = int(time.time())
     agent.publish(example("outside", iso(now - 3700)), created_at=now - 3700)
     agent.publish(example("inside", iso(now - 3500)), created_at=now - 3500)
-    assert [s.snapshot_id for s in await reader.recent(3600)] == ["inside"]
-    assert [s.snapshot_id for s in await reader.recent(3800)] == ["inside", "outside"]
+    assert {s.snapshot_id for s in await reader.recent(3600)} == {"inside"}
+    assert {s.snapshot_id for s in await reader.recent(3800)} == {"inside", "outside"}
 
 
 async def test_a_limit_goes_to_the_relays(reader, agent, relays):
@@ -59,13 +60,15 @@ async def test_a_snapshot_sealed_by_another_key_is_ignored(reader, agent, relays
     impostor.publish(example("forged"))
     assert await reader.recent(3600) == []
     agent.publish(example("real"))
-    assert [x.snapshot_id for x in await reader.recent(3600)] == ["real"]
+    assert {x.snapshot_id for x in await reader.recent(3600)} == {"real"}
 
 
 async def test_a_wake_is_answered_by_the_snapshot_that_names_it(reader, agent, relays):
     agent.publish(example("periodic"))
-    snap = await reader.wake(timeout=5)
-    assert snap is not None and snap.snapshot_id != "periodic"
+    answered = await reader.wake(timeout=5)
+    assert answered and all(s.snapshot_id != "periodic" for s in answered)
+    assert len(answered) == 2, "one event per device answers the wake"
+    snap = answered[0]
     [sent] = [e for e in relays.held[AGENT_RELAYS[0]] if ["p", agent.hex] in e["tags"]]
     wake = giftwrap.unwrap(sent, agent.key.hex(), author_hex=reader.reader_hex)
     assert wake["kind"] == WAKE_KIND and wake["content"] == "" and wake["tags"] == [["v", "1"]]
@@ -74,10 +77,10 @@ async def test_a_wake_is_answered_by_the_snapshot_that_names_it(reader, agent, r
     assert expiry == wake["created_at"] + 60
 
 
-async def test_an_agent_that_does_not_answer_gives_none(reader, agent):
+async def test_an_agent_that_does_not_answer_gives_nothing(reader, agent):
     agent.answers_wakes = False
     agent.publish(example("periodic"))
-    assert await reader.wake(timeout=0) is None
+    assert await reader.wake(timeout=0) == []
 
 
 async def test_a_wake_no_relay_accepts_is_an_error(reader, relays):
@@ -90,10 +93,10 @@ async def test_presence_says_which_relays_hold_each_snapshot(reader, agent, rela
     now = int(time.time())
     agent.publish(example("old", iso(now - 600)), created_at=now - 600)
     agent.publish(example("new", iso(now - 60)), created_at=now - 60)
-    relays.held[AGENT_RELAYS[1]].pop()  # one relay lost the newest wrap
+    relays.held[AGENT_RELAYS[1]] = [e for e in relays.held[AGENT_RELAYS[1]]][:-2]  # one relay lost the newest snapshot
     found = await reader.presence(3600)
     assert found.relays == AGENT_RELAYS
-    assert [s.snapshot_id for s in found.snapshots] == ["new", "old"]
+    assert list(dict.fromkeys(s.snapshot_id for s in found.snapshots)) == ["new", "old"]
     assert found.held_by == {"new": {AGENT_RELAYS[0]}, "old": set(AGENT_RELAYS)}
     # Each relay is asked on its own, for exactly the window.
     asked = [(urls, q) for urls, q in relays.queries if q.get("kinds") == [1059]]

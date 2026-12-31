@@ -66,6 +66,8 @@ from homedata_mcp.spec import (
     in_room,
     merge_devices,
     series,
+    snapshot_count,
+    snapshot_times,
     summarize,
     typical_gap,
 )
@@ -434,8 +436,8 @@ async def agent_status(agent_npub: str) -> dict[str, Any]:
     except ValueError as exc:  # NoRelays, or an npub that does not decode
         return {"relays": [], "snapshots": 0, "times": [], "note": str(exc)}
     snaps = found.snapshots
-    times = [epoch(s.taken_at) for s in snaps]
-    out: dict[str, Any] = {"relays": found.relays, "snapshots": len(snaps), "times": times,
+    times = snapshot_times(snaps)
+    out: dict[str, Any] = {"relays": found.relays, "snapshots": snapshot_count(snaps), "times": times,
                            "typical_gap_seconds": typical_gap(times)}
     if snaps:
         out |= {"newest_at": snaps[0].taken_at, "oldest_at": snaps[-1].taken_at,
@@ -577,7 +579,7 @@ async def home_status(home_id: str = "", agent_npub: str = "", npub: PatronNpub 
         io=relay_io(), reader_private_hex=operator_nsec(),
         home_id=home_id, agent_npub=agent_npub, within_seconds=HISTORY_SECONDS)
     newest, role = _newest_for(snaps, npub, frozenset({OWNER, READER}))
-    current = sorted((s[0] for s in agents.values()), key=lambda s: epoch(s.taken_at), reverse=True)
+    current = sorted((s for own in agents.values() for s in own), key=lambda s: epoch(s.taken_at), reverse=True)
     pulse = freshness(agents, time.time())
     return {"key": home_group_key(newest.home_id, pulse["agents"][0]["agent_npub"]),
             "home_id": newest.home_id, "home": newest.home, "role": role,
@@ -646,7 +648,7 @@ async def snapshot_history(agent_npub: str = "", home_id: str = "", within_hours
         within_hours: How far back to look, up to 120 (5 days).
     """
     snaps = await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
-    return {"home": snaps[0].home, "home_id": snaps[0].home_id, "snapshots": len(snaps),
+    return {"home": snaps[0].home, "home_id": snaps[0].home_id, "snapshots": snapshot_count(snaps),
             "oldest_at": snaps[-1].taken_at,
             "newest_at": snaps[0].taken_at, "devices": series(snaps, HISTORY_POINTS)}
 
@@ -673,8 +675,8 @@ async def live_snapshot(agent_npub: str = "", home_id: str = "", wait_seconds: i
         io=relay_io(), reader_private_hex=operator_nsec(),
         home_id=home_id, agent_npub=agent_npub, within_seconds=HISTORY_SECONDS)
     _for_owner(snaps, npub)
-    answers = [snap for snap in await asyncio.gather(*(reader_hex(agent).wake(wait_seconds) for agent in agents))
-               if snap is not None]
+    answers = [snap for answered in await asyncio.gather(*(reader_hex(agent).wake(wait_seconds) for agent in agents))
+               for snap in answered]
     if not answers:
         raise AppTimeout(f"the HomeData app did not answer; {NOT_RUNNING}")
     answers.sort(key=lambda s: s.taken_at, reverse=True)

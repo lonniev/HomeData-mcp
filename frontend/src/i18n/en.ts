@@ -66,7 +66,6 @@ export const en = {
   "home.units": "Temperature unit",
   "home.takenAt": "Taken {{when}}",
   "home.deviceCount": "Devices: {{count}}",
-  "home.partial": "Part of this snapshot is missing, so some devices may not show.",
   "home.empty": "Choose Latest or Read now to see the rooms.",
   "home.loading": "Reading the house…",
   "home.readFailed": "The house could not be read just now.",

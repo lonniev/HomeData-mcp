@@ -95,7 +95,6 @@ export default function Home() {
 
       {error && <ReadError title={error.title} hint={error.hint} />}
       {busy && <LoadingQuotes heading={t("home.loading")} />}
-      {snap && !snap.complete && !busy && <p className="card p-3 text-sm">{t("home.partial")}</p>}
       {!snap && !error && !busy && <p className="card muted p-6 text-center text-sm">{t("home.empty")}</p>}
 
       {snap && !busy && (

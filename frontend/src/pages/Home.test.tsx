@@ -33,8 +33,6 @@ const nightHouse = {
   snapshot_id: "s1",
   taken_at: new Date().toISOString(),
   home: "Night house",
-  complete: true,
-  parts_missing: [],
   devices: [
     {
       device_id: "d1",

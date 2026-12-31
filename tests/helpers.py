@@ -110,11 +110,21 @@ class FakeAgent:
         event.sign(self.key.hex())
         self.relays.put(BOOTSTRAP, event.to_dict())
 
-    def publish(self, content: dict[str, Any], *, part: tuple[int, int] = (1, 1),
+    def publish(self, content: dict[str, Any], *,
                 wakes: tuple[str, ...] = (), created_at: int | None = None,
-                version: str = "1") -> None:
+                version: str = "2") -> None:
+        """One gift wrap per device, as SPEC.md v2 says; one with no device when there are none."""
         content = {"owners": self.owners, **content}
-        tags = [["v", version], ["part", str(part[0]), str(part[1])], *(["wake", w] for w in wakes)]
+        devices = content.pop("devices", None)
+        if devices is None and "device" not in content:
+            devices = []
+        for device in devices or [content.get("device")]:
+            one = {**content, "v": int(version)} | ({"device": device} if device is not None else {})
+            self._wrap(one, wakes, created_at, version)
+
+    def _wrap(self, content: dict[str, Any], wakes: tuple[str, ...], created_at: int | None,
+              version: str) -> None:
+        tags = [["v", version], *(["wake", w] for w in wakes)]
         inner = giftwrap.rumor(SNAPSHOT_KIND, json.dumps(content), tags, self.hex, created_at)
         for reader in self.readers:
             self.relays.put(AGENT_RELAYS, giftwrap.wrap(inner, self.key.hex(), reader,

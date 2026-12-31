@@ -16,9 +16,9 @@ from typing import Any, Protocol
 from homedata_mcp import giftwrap
 from homedata_mcp.spec import (
     SNAPSHOT_KIND,
-    SPEC_VERSION,
     WAKE_KIND,
     WAKE_TTL_SECONDS,
+    WAKE_VERSION,
     Snapshot,
     assemble,
 )
@@ -134,10 +134,10 @@ class HomeReader:
                 held_by.setdefault(snap.snapshot_id, set()).add(url)
         return Presence(relays=relays, snapshots=self._assemble(opened.values(), since), held_by=held_by)
 
-    async def wake(self, timeout: float) -> Snapshot | None:
-        """Ask the agent to publish now; the snapshot that answers, or None."""
+    async def wake(self, timeout: float) -> list[Snapshot]:
+        """Ask the agent to publish now; the device events that answer, or none."""
         relays = await self.relays()
-        asked = giftwrap.rumor(WAKE_KIND, "", [["v", str(SPEC_VERSION)]], self.reader_hex)
+        asked = giftwrap.rumor(WAKE_KIND, "", [["v", str(WAKE_VERSION)]], self.reader_hex)
         sent = giftwrap.wrap(asked, self.reader_private_hex, self.agent_hex,
                              expires_at=asked["created_at"] + WAKE_TTL_SECONDS)
         if not await self.io.publish(relays, sent):
@@ -145,9 +145,10 @@ class HomeReader:
         deadline = time.monotonic() + timeout
         opened: dict[str, dict[str, Any] | None] = {}
         while True:
-            for snap in await self.snapshots(asked["created_at"] - WAKE_TTL_SECONDS, relays, opened):
-                if asked["id"] in snap.wakes:
-                    return snap
+            answers = [snap for snap in await self.snapshots(asked["created_at"] - WAKE_TTL_SECONDS, relays, opened)
+                       if asked["id"] in snap.wakes]
+            if answers:
+                return answers
             if time.monotonic() >= deadline:
-                return None
+                return []
             await self.sleep(WAKE_RECHECK_SECONDS)

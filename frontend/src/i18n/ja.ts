@@ -62,7 +62,6 @@ const words: Translation = {
   "home.units": "温度の単位",
   "home.takenAt": "取得 {{when}}",
   "home.deviceCount": "デバイス: {{count}}",
-  "home.partial": "このスナップショットの一部が欠けているため、表示されないデバイスがあります。",
   "home.empty": "「最新」か「今すぐ読む」を選ぶと部屋が表示されます。",
   "home.loading": "家を読んでいます…",
   "home.readFailed": "いま家を読めませんでした。",
