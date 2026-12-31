@@ -61,7 +61,6 @@ const words: Translation = {
   "home.units": "温度单位",
   "home.takenAt": "拍摄于 {{when}}",
   "home.deviceCount": "设备:{{count}}",
-  "home.partial": "此快照缺少一部分,部分设备可能不显示。",
   "home.empty": "选择“最近”或“刷新”查看各个房间。",
   "home.loading": "正在读取房屋…",
   "home.readFailed": "暂时无法读取房屋。",

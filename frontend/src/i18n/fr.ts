@@ -61,7 +61,6 @@ const words: Translation = {
   "home.units": "Unité de température",
   "home.takenAt": "Pris le {{when}}",
   "home.deviceCount": "Appareils : {{count}}",
-  "home.partial": "Une partie de cet instantané manque ; certains appareils peuvent ne pas s'afficher.",
   "home.empty": "Choisissez Plus récent ou Actualiser pour voir les pièces.",
   "home.loading": "Lecture de la maison…",
   "home.readFailed": "La maison n'a pas pu être lue pour le moment.",

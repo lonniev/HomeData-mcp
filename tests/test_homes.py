@@ -192,7 +192,7 @@ async def test_discovery_honors_the_wrap_limit(office):
     from homedata_mcp.homes import scan_snapshots
 
     forget_scan_cache()
-    found = await scan_snapshots(relays, server.operator_nsec(), wrap_limit=2, cached=False)
+    found = await scan_snapshots(relays, server.operator_nsec(), wrap_limit=2)
     assert farm.hex in found
     queried = [q for _, q in relays.queries if q.get("kinds") == [1059]]
     assert queried and all(q.get("limit") == 2 for q in queried)
@@ -236,11 +236,11 @@ async def test_two_agents_with_the_same_home_id_unify(office, ledger):
     assert home["home_id"] == "home-farm" and home["home"] == "Farmhouse"
     assert set(home["agent_npubs"]) == {farm.npub, barn.npub}
     latest = await _call("latest_snapshot", home_id="home-farm", npub=OWNER_NPUB)
-    assert latest["snapshot_id"] == "ipad"
+    assert latest["taken_at"] == iso(now)
     history = await _call("snapshot_history", home_id="home-farm", npub=OWNER_NPUB)
     assert history["snapshots"] == 2 and history["home_id"] == "home-farm"
     live = await _call("live_snapshot", home_id="home-farm", wait_seconds=2, npub=OWNER_NPUB)
-    assert live.get("success") is not False and live["snapshot_id"] not in {"mac", "ipad"}
+    assert live.get("success") is not False and live["taken_at"] >= iso(now)
 
 
 async def test_one_agent_with_two_home_ids_stays_two_homes(office, ledger):
@@ -251,7 +251,7 @@ async def test_one_agent_with_two_home_ids_stays_two_homes(office, ledger):
     assert listed["total"] == 2
     assert {h["home_id"] for h in listed["homes"]} == {"home-a", "home-b"}
     latest = await _call("latest_snapshot", home_id="home-b", npub=OWNER_NPUB)
-    assert latest["snapshot_id"] == "b" and latest["home"] == "Barn"
+    assert latest["home"] == "Barn"
     refused = await _call("latest_snapshot", agent_npub=farm.npub, npub=OWNER_NPUB)
     assert refused["success"] is False and "home_id" in refused["error"]
 
@@ -266,7 +266,7 @@ async def test_snapshots_without_a_home_id_fall_back_to_the_agent_npub(office, l
     assert {h["key"] for h in listed["homes"]} == {farm.npub, barn.npub}
     assert all(h["home_id"] == "" for h in listed["homes"])
     latest = await _call("latest_snapshot", agent_npub=farm.npub, npub=OWNER_NPUB)
-    assert latest["snapshot_id"] == "farm" and latest["home_id"] == "" and latest["home"] == "Farmhouse"
+    assert latest["home_id"] == "" and latest["home"] == "Farmhouse"
 
 
 def _agent_devices(device_id: str, temperature: float, extra: dict | None = None) -> list[dict]:
@@ -299,7 +299,7 @@ async def test_latest_and_history_merge_the_same_accessory_across_agents(office,
     farm.publish(mac, created_at=now - 60)
     barn.publish(ipad, created_at=now)
     latest = await _call("latest_snapshot", home_id="home-farm", npub=OWNER_NPUB)
-    assert latest["snapshot_id"] == "ipad" and latest["home"] == "Farmhouse"
+    assert latest["taken_at"] == iso(now) and latest["home"] == "Farmhouse"
     by_place = {(d["accessory"], d["room"]): d for d in latest["devices"]}
     assert set(by_place) == {("Mudroom Sensor", "Mudroom"), ("Barn Door", "Barn")}
     assert by_place[("Mudroom Sensor", "Mudroom")]["device_id"] == "ipad-mudroom"
@@ -478,3 +478,33 @@ async def test_adding_a_removed_home_by_its_agent_brings_the_home_back(office):
     assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 0
     await _call("add_home", agent_npub=farm.npub, npub=OWNER_NPUB)
     assert (await _call("my_homes", npub=OWNER_NPUB))["total"] == 1
+
+
+async def test_later_calls_fetch_only_reports_newer_than_those_held(office):
+    farm, _, _, relays = office
+    now = int(time.time())
+    farm.publish(_with_home("a", "home-farm", "Farmhouse", iso(now - 600)), created_at=now - 600)
+    from homedata_mcp.homes import scan_snapshots
+
+    first = await scan_snapshots(relays, server.operator_nsec())
+    assert len(first[farm.hex]) == 2
+    relays.queries.clear()
+    farm.publish(_with_home("b", "home-farm", "Farmhouse", iso(now)), created_at=now)
+    second = await scan_snapshots(relays, server.operator_nsec())
+    assert len(second[farm.hex]) == 4, "the new reports are merged with the held ones"
+    asked = [q for _, q in relays.queries if q.get("kinds") == [1059]]
+    # Wraps carry the time they were made, so the next fetch starts at the newest wrap held.
+    assert asked and all(now - 2 <= q["since"] <= now + 2 for q in asked)
+
+
+async def test_refresh_merges_the_reports_that_answer_with_those_held(office, ledger):
+    farm, _, _, _ = office
+    now = int(time.time())
+    earlier = _with_home("a", "home-farm", "Farmhouse", iso(now - 60))
+    earlier["devices"] = earlier["devices"] + [{
+        "device_id": "attic", "accessory": "Attic Sensor", "room": "Attic", "readings": []}]
+    farm.publish(earlier, created_at=now - 60)
+    live = await _call("live_snapshot", home_id="home-farm", wait_seconds=2, npub=OWNER_NPUB)
+    assert live.get("success") is not False
+    # The wake answer carries the mudroom and the barn; the attic keeps its held report.
+    assert {d["accessory"] for d in live["devices"]} == {"Mudroom Sensor", "Barn Door", "Attic Sensor"}

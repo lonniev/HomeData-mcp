@@ -65,6 +65,8 @@ from homedata_mcp.spec import (
     epoch,
     in_room,
     merge_devices,
+    publish_count,
+    report_times,
     series,
     summarize,
     typical_gap,
@@ -434,12 +436,12 @@ async def agent_status(agent_npub: str) -> dict[str, Any]:
     except ValueError as exc:  # NoRelays, or an npub that does not decode
         return {"relays": [], "snapshots": 0, "times": [], "note": str(exc)}
     snaps = found.snapshots
-    times = [epoch(s.taken_at) for s in snaps]
-    out: dict[str, Any] = {"relays": found.relays, "snapshots": len(snaps), "times": times,
+    times = report_times(snaps)
+    out: dict[str, Any] = {"relays": found.relays, "snapshots": publish_count(snaps), "times": times,
                            "typical_gap_seconds": typical_gap(times)}
     if snaps:
         out |= {"newest_at": snaps[0].taken_at, "oldest_at": snaps[-1].taken_at,
-                "newest_on": [r for r in found.relays if r in found.held_by[snaps[0].snapshot_id]]}
+                "newest_on": [r for r in found.relays if r in found.held_by[snaps[0].report_id]]}
     return out
 
 
@@ -577,7 +579,7 @@ async def home_status(home_id: str = "", agent_npub: str = "", npub: PatronNpub 
         io=relay_io(), reader_private_hex=operator_nsec(),
         home_id=home_id, agent_npub=agent_npub, within_seconds=HISTORY_SECONDS)
     newest, role = _newest_for(snaps, npub, frozenset({OWNER, READER}))
-    current = sorted((s[0] for s in agents.values()), key=lambda s: epoch(s.taken_at), reverse=True)
+    current = sorted((s for own in agents.values() for s in own), key=lambda s: epoch(s.taken_at), reverse=True)
     pulse = freshness(agents, time.time())
     return {"key": home_group_key(newest.home_id, pulse["agents"][0]["agent_npub"]),
             "home_id": newest.home_id, "home": newest.home, "role": role,
@@ -622,7 +624,7 @@ async def list_devices(agent_npub: str = "", home_id: str = "", room: str = "", 
     """
     snaps = await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
     snap = snaps[0]
-    return {"snapshot_id": snap.snapshot_id, "taken_at": snap.taken_at, "home": snap.home,
+    return {"taken_at": snap.taken_at, "home": snap.home,
             "home_id": snap.home_id,
             "devices": [device_summary(d) for d in in_room(merge_devices(snaps), room)]}
 
@@ -646,7 +648,7 @@ async def snapshot_history(agent_npub: str = "", home_id: str = "", within_hours
         within_hours: How far back to look, up to 120 (5 days).
     """
     snaps = await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
-    return {"home": snaps[0].home, "home_id": snaps[0].home_id, "snapshots": len(snaps),
+    return {"home": snaps[0].home, "home_id": snaps[0].home_id, "snapshots": publish_count(snaps),
             "oldest_at": snaps[-1].taken_at,
             "newest_at": snaps[0].taken_at, "devices": series(snaps, HISTORY_POINTS)}
 
@@ -655,9 +657,11 @@ async def snapshot_history(agent_npub: str = "", home_id: str = "", within_hours
 @metered(LIVE_SNAPSHOT_UUID)
 async def live_snapshot(agent_npub: str = "", home_id: str = "", wait_seconds: int = 30,
                         npub: PatronNpub = "") -> dict[str, Any]:
-    """Ask the HomeData app to read every accessory now, and return that
-    snapshot. Owners only: the newest snapshot must name the caller before
-    the app is woken. An app that does not answer in time costs nothing.
+    """Ask the HomeData app to read every accessory now, and return the home
+    from the Device Reports that answer within the wait, merged with the
+    reports already held. It never waits for every device. Owners only: the
+    newest report must name the caller before the app is woken. An app that
+    does not answer in time costs nothing.
 
     When several agents publish the same ``home.id``, each is asked and the
     newest answer is served.
@@ -673,13 +677,16 @@ async def live_snapshot(agent_npub: str = "", home_id: str = "", wait_seconds: i
         io=relay_io(), reader_private_hex=operator_nsec(),
         home_id=home_id, agent_npub=agent_npub, within_seconds=HISTORY_SECONDS)
     _for_owner(snaps, npub)
-    answers = [snap for snap in await asyncio.gather(*(reader_hex(agent).wake(wait_seconds) for agent in agents))
-               if snap is not None]
+    answers = [snap for answered in await asyncio.gather(*(reader_hex(agent).wake(wait_seconds) for agent in agents))
+               for snap in answered]
     if not answers:
         raise AppTimeout(f"the HomeData app did not answer; {NOT_RUNNING}")
     answers.sort(key=lambda s: s.taken_at, reverse=True)
     newest = _for_owner(answers, npub)
-    return newest.as_dict() | {"devices": merge_devices(answers)}
+    # Whatever answered within the wait, merged with the reports already held:
+    # a device that has not answered yet shows its newest held report.
+    merged = sorted(answers + snaps, key=lambda s: s.taken_at, reverse=True)
+    return newest.as_dict() | {"devices": merge_devices(merged)}
 
 
 def main() -> None:

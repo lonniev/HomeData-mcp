@@ -104,7 +104,7 @@ async def test_reader_identity_without_a_home_names_only_the_reader(home):
 async def test_an_owner_gets_the_whole_home(home, ledger):
     home.publish(example("s1"))
     out = await _call("latest_snapshot", agent_npub=home.npub, npub=OWNER_NPUB)
-    assert out["snapshot_id"] == "s1" and out["complete"] is True
+    assert "snapshot_id" not in out and "complete" not in out
     assert len(out["devices"]) == 2 and out["devices"][0]["readings"]
     assert ledger["refunds"] == []
 
@@ -152,7 +152,7 @@ async def test_list_devices_refuses_a_non_owner(home, ledger):
 async def test_live_snapshot_wakes_the_agent_for_an_owner(home, ledger):
     home.publish(example("periodic"))
     out = await _call("live_snapshot", agent_npub=home.npub, wait_seconds=5, npub=OWNER_NPUB)
-    assert out["complete"] is True and out["snapshot_id"] != "periodic"
+    assert out["taken_at"] > example()["taken_at"] and len(out["devices"]) == 2
     assert ledger["refunds"] == [] and len(_wakes(home)) == 1
 
 
@@ -219,8 +219,9 @@ async def test_an_owner_gets_each_devices_history(home, ledger):
     home.publish(example("s2", iso(now - 300)), created_at=now - 300)
     out = await _call("snapshot_history", agent_npub=home.npub, npub=OWNER_NPUB)
     assert out["snapshots"] == 2 and out["home"] == "Farmhouse"
-    assert [d["accessory"] for d in out["devices"]] == ["Mudroom Sensor", "Barn Door"]
-    assert [line["name"] for line in out["devices"][0]["series"]] == ["Current Temperature", "Current Relative Humidity"]
+    assert sorted(d["accessory"] for d in out["devices"]) == ["Barn Door", "Mudroom Sensor"]
+    mudroom = next(d for d in out["devices"] if d["accessory"] == "Mudroom Sensor")
+    assert [line["name"] for line in mudroom["series"]] == ["Current Temperature", "Current Relative Humidity"]
     assert ledger["refunds"] == []
 
 

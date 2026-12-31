@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 from pynostr.key import PublicKey  # type: ignore[import-untyped]
@@ -28,8 +29,11 @@ from homedata_mcp.spec import (
     SNAPSHOT_KIND,
     Snapshot,
     assemble,
+    device_key,
     epoch,
     home_group_key,
+    merge_devices,
+    report_times,
     typical_gap,
 )
 
@@ -48,8 +52,8 @@ APP_DEFAULT_RELAYS = (
 
 #: Newest wraps opened in one discovery scan.
 WRAP_SCAN_LIMIT = 3000
-#: How long a process trusts a discovery scan.
-SCAN_CACHE_TTL = 60.0
+#: Reports kept per device, per home: a subset of the history the relays hold.
+REPORTS_PER_DEVICE = 1500
 #: Saved homes one patron may keep.
 MAX_SAVED = 50
 #: A saved label, in characters.
@@ -59,7 +63,7 @@ PAGE_MAX = 50
 PROFILE_KIND = 0
 DEFAULT_GAP_SECONDS = 300
 
-_scan_cache: dict[str, tuple[float, dict[str, list[Snapshot]]]] = {}
+_held: dict[str, HeldReports] = {}
 
 
 def hex_to_npub(hex_pubkey: str) -> str:
@@ -96,7 +100,7 @@ def freshness(agents: dict[str, list[Snapshot]], now: float) -> dict[str, Any]:
     """
     rows = []
     for agent_hex, snaps in agents.items():
-        times = [epoch(s.taken_at) for s in snaps]
+        times = report_times(snaps)
         gap = typical_gap(times)
         rows.append({"agent_npub": hex_to_npub(agent_hex),
                      "platform": snaps[0].agent.get("platform"), "version": snaps[0].agent.get("version"),
@@ -259,43 +263,92 @@ async def discovery_relays(io: RelayIO) -> list[str]:
 
 
 def _open_scan(wraps: list[dict[str, Any]], reader_private_hex: str,
-               since: float) -> dict[str, list[dict[str, Any]]]:
-    rumors: dict[str, list[dict[str, Any]]] = {}
+               since: float) -> list[tuple[str, dict[str, Any], int]]:
+    """(agent, rumor, wrap created_at) for each wrap addressed here since ``since``."""
+    opened = []
     for event in wraps:
         try:
             author, rumor = giftwrap.unwrap_any(event, reader_private_hex)
         except giftwrap.Unreadable:
             continue
-        if rumor.get("kind") != SNAPSHOT_KIND or rumor.get("created_at", 0) < since:
+        created = event.get("created_at")
+        if not isinstance(created, int):
+            created = int(rumor.get("created_at", 0))
+        if rumor.get("kind") != SNAPSHOT_KIND or created < since:
             continue
-        rumors.setdefault(author, []).append(rumor)
-    return rumors
+        opened.append((author, rumor, created))
+    return opened
+
+
+@dataclass
+class HeldReports:
+    """Device Reports this process has fetched for one reader, by rumor id.
+
+    Each is kept with the agent that sealed it and its wrap's ``created_at``.
+    """
+
+    reports: dict[str, tuple[str, Snapshot, int]] = field(default_factory=dict)
+    #: The newest wrap ``created_at`` fetched so far; the next fetch starts there.
+    newest: int | None = None
+
+
+def _merge(held: HeldReports, opened: list[tuple[str, dict[str, Any], int]]) -> None:
+    by_rumor: dict[str, tuple[str, dict[str, Any], int]] = {}
+    for author, rumor, created in opened:
+        if isinstance(rumor.get("id"), str):
+            by_rumor[rumor["id"]] = (author, rumor, created)
+    for report in assemble([rumor for _, rumor, _ in by_rumor.values()]):
+        author, _, created = by_rumor[report.report_id]
+        held.reports[report.report_id] = (author, report, created)
+
+
+def _keep_subset(held: HeldReports, window_start: float) -> None:
+    """Drop reports older than the relay window, then all but the newest few per device."""
+    kept: dict[str, tuple[str, Snapshot, int]] = {}
+    per_device: dict[tuple[str, str, str], int] = {}
+    fresh = [(rid, item) for rid, item in held.reports.items() if item[2] >= window_start]
+    for rid, item in sorted(fresh, key=lambda x: epoch(x[1][1].taken_at), reverse=True):
+        author, report, _ = item
+        key = (report.home_id or author, *device_key(report.devices[0]))
+        count = per_device.get(key, 0)
+        if count < REPORTS_PER_DEVICE:
+            per_device[key] = count + 1
+            kept[rid] = item
+    held.reports = kept
+
+
+def _held_for(reader_private_hex: str) -> HeldReports:
+    return _held.setdefault(giftwrap.public_hex(reader_private_hex), HeldReports())
 
 
 async def scan_snapshots(io: RelayIO, reader_private_hex: str, *,
                          within_seconds: float = HISTORY_SECONDS,
                          wrap_limit: int = WRAP_SCAN_LIMIT,
-                         cached: bool = True) -> dict[str, list[Snapshot]]:
-    """Snapshots addressed here, grouped by the agent that sealed them.
+                         ) -> dict[str, list[Snapshot]]:
+    """Device Reports addressed here, grouped by the agent that sealed them.
+
+    The reports already held are kept in process. Each call fetches only
+    wraps newer than the newest one already fetched (the relay ``since``),
+    and merges what it opens into the held reports. The first call fetches
+    the whole relay window.
 
     First pass: wraps on the discovery relays. Second pass: each agent found
     there is asked on its own NIP-65 relays, so a home whose wraps landed
     only on those relays is filled in once one wrap was seen.
     """
+    held = _held_for(reader_private_hex)
     reader_hex = giftwrap.public_hex(reader_private_hex)
-    cache_key = f"{reader_hex}:{int(within_seconds)}:{wrap_limit}"
-    now = time.monotonic()
-    if cached and (hit := _scan_cache.get(cache_key)) and now - hit[0] < SCAN_CACHE_TTL:
-        return hit[1]
-
-    since = time.time() - within_seconds
+    window_start = time.time() - HISTORY_SECONDS
+    since = window_start if held.newest is None else max(window_start, held.newest)
     relays = await discovery_relays(io)
     query: dict[str, Any] = {"kinds": [giftwrap.WRAP_KIND], "#p": [reader_hex],
                              "since": int(since), "limit": wrap_limit}
-    rumors = _open_scan(await io.query(relays, query), reader_private_hex, since)
+    wraps = await io.query(relays, query)
+    opened = _open_scan(wraps, reader_private_hex, window_start)
 
     extra: list[str] = []
-    for agent_hex in rumors:
+    agents = {author for author, _, _ in opened} | {author for author, _, _ in held.reports.values()}
+    for agent_hex in agents:
         try:
             home = HomeReader(agent_hex=agent_hex, reader_private_hex=reader_private_hex, io=io)
             for url in await home.relays():
@@ -304,18 +357,29 @@ async def scan_snapshots(io: RelayIO, reader_private_hex: str, *,
         except (NoRelays, ValueError):
             continue
     if extra:
-        more = _open_scan(await io.query(extra, query), reader_private_hex, since)
-        for author, items in more.items():
-            rumors.setdefault(author, []).extend(items)
+        more_wraps = await io.query(extra, query)
+        wraps = wraps + more_wraps
+        opened += _open_scan(more_wraps, reader_private_hex, window_start)
 
-    snaps = {author: assemble(items) for author, items in rumors.items()}
-    snaps = {author: found for author, found in snaps.items() if found}
-    _scan_cache[cache_key] = (now, snaps)
-    return snaps
+    for wrap in wraps:
+        created = wrap.get("created_at")
+        if isinstance(created, int) and (held.newest is None or created > held.newest):
+            held.newest = created
+    _merge(held, opened)
+    _keep_subset(held, window_start)
+
+    since_asked = time.time() - within_seconds
+    snaps: dict[str, list[Snapshot]] = {}
+    for author, report, created in held.reports.values():
+        if created >= since_asked:
+            snaps.setdefault(author, []).append(report)
+    return {author: _newest_first(found) for author, found in snaps.items()}
 
 
 def forget_scan_cache() -> None:
-    _scan_cache.clear()
+    """Forget every held Device Report."""
+    _held.clear()
+
 
 
 async def agent_nip05(io: RelayIO, agent_hex: str) -> str:
@@ -494,7 +558,7 @@ async def describe_home(*, io: RelayIO, agents: dict[str, list[Snapshot]],
         "home": home_name,
         "nip05": nip05,
         "last_snapshot_at": pulse["last_snapshot_at"],
-        "device_count": len(readable.devices) if readable else None,
+        "device_count": len(merge_devices([s for own in agents.values() for s in own])) if readable else None,
         "publishing": pulse["publishing"],
         "role": role,
         "owned": role == OWNER,

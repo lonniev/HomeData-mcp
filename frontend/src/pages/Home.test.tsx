@@ -28,11 +28,8 @@ const { registerHomeData } = await import("../i18n/index.ts");
 await registerHomeData();
 
 const nightHouse = {
-  snapshot_id: "s1",
   taken_at: new Date().toISOString(),
   home: "Night house",
-  complete: true,
-  parts_missing: [],
   devices: [
     {
       device_id: "d1",
@@ -93,7 +90,7 @@ describe("Home", () => {
     expect(screen.getByRole("blockquote")).toBeInTheDocument();
     expect(screen.queryByText("Porch")).not.toBeInTheDocument();
 
-    release({ ...nightHouse, snapshot_id: "s2" });
+    release({ ...nightHouse, taken_at: new Date().toISOString() });
     expect(await screen.findByText("Porch")).toBeInTheDocument();
     expect(screen.queryByText("Reading the house…")).not.toBeInTheDocument();
     expect(screen.queryByRole("blockquote")).not.toBeInTheDocument();
