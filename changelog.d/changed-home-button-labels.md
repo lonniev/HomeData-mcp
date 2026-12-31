@@ -1,0 +1,1 @@
+- The Home page buttons no longer show a sats price: "Latest · 1 sats" is now "Most Recent", and "Read now · 1 sats" is now "Refresh". The History page's load button loses its price the same way. The (i) info-tips stay. The empty-state line names the new buttons.
