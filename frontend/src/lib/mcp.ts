@@ -37,6 +37,12 @@ function refuse<T extends Refusal>(answer: T, tool: string): T {
   return answer;
 }
 
+/** How one relay answered; `reason` is its own words when it refused. */
+export interface RelayAnswer {
+  state: "answered" | "partial" | "refused" | "unreachable";
+  reason: string;
+}
+
 export interface AgentStatus extends Refusal {
   relays: string[];
   snapshots: number;
@@ -47,6 +53,8 @@ export interface AgentStatus extends Refusal {
   oldest_at?: string;
   /** The agent's relays that returned the newest snapshot. */
   newest_on?: string[];
+  /** How each relay answered, by URL. */
+  relay_answers?: Record<string, RelayAnswer>;
   note?: string;
 }
 

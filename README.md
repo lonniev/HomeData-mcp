@@ -67,7 +67,7 @@ tables.
 | `homedata_add_home` | free | Save a home by agent npub or NIP-05. Saving never grants a read |
 | `homedata_rename_home` | free | Set the short label for one of the caller's homes |
 | `homedata_remove_home` | free | Take an entry off the caller's Homes list, by `home_id` or `agent_npub`. Only that list changes; no snapshot is deleted. The entry returns if it publishes again |
-| `homedata_agent_status` | free | Whether the agent is publishing: snapshot times, typical gap, the relays holding the newest. No readings, devices or owners |
+| `homedata_agent_status` | free | Whether the agent is publishing: snapshot times, typical gap, the relays holding the newest, how each relay answered. No readings, devices or owners |
 | `homedata_home_status` | metered | A home at a glance for owners and readers: freshness across its agents, device counts, temperature and humidity ranges, active states. Device names only for owners |
 | `homedata_latest_snapshot` | metered | The newest snapshot: every device with its readings. Pass `home_id` or `agent_npub` |
 | `homedata_list_devices` | metered | Devices without readings, optionally in one room |

@@ -101,7 +101,20 @@ async def test_presence_says_which_relays_hold_each_snapshot(reader, agent, rela
     for s in found.snapshots:
         by_time.setdefault(s.taken_at, set()).update(found.held_by[s.report_id])
     assert by_time == {iso(now - 60): {AGENT_RELAYS[0]}, iso(now - 600): set(AGENT_RELAYS)}
-    # Each relay is asked on its own, for exactly the window.
+    assert {a.state for a in found.answers.values()} == {"answered"}
+    # Each relay's answer is kept apart, for exactly the window.
     asked = [(urls, q) for urls, q in relays.queries if q.get("kinds") == [1059]]
     assert sorted(urls[0] for urls, _ in asked) == sorted(AGENT_RELAYS)
     assert all(len(urls) == 1 and now - 3600 - 2 <= q["since"] <= now - 3600 + 2 for urls, q in asked)
+
+
+async def test_a_relay_missing_only_the_last_device_still_holds_the_newest_publish(reader, agent, relays):
+    # The app times each device's report on its own, so one publish spans seconds.
+    now = int(time.time())
+    agent.publish(example("old", iso(now - 300)), created_at=now - 300)
+    for ago in (4, 2, 0):
+        agent.publish(example(f"d{ago}", iso(now - ago)), created_at=now - ago)
+    relays.held[AGENT_RELAYS[1]] = relays.held[AGENT_RELAYS[1]][:-2]  # the last reports never arrived
+    assert (await reader.presence(3600)).newest_on() == AGENT_RELAYS
+    relays.held[AGENT_RELAYS[1]] = relays.held[AGENT_RELAYS[1]][:2]  # only the previous publish is left
+    assert (await reader.presence(3600)).newest_on() == [AGENT_RELAYS[0]]

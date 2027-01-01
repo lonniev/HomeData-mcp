@@ -21,6 +21,7 @@ from pynostr.key import PrivateKey
 from tollbooth.nostr_publish import build_relay_list_event
 
 from homedata_mcp import giftwrap
+from homedata_mcp.relays import RelayAnswer
 from homedata_mcp.spec import HISTORY_SECONDS, SNAPSHOT_KIND, WAKE_KIND
 
 BOOTSTRAP = ["wss://bootstrap.example"]
@@ -57,6 +58,8 @@ class FakeRelays:
     queries: list[tuple[list[str], dict[str, Any]]] = field(default_factory=list)
     on_publish: list[Any] = field(default_factory=list)
     accept: bool = True
+    #: A relay's canned answer, in place of what it holds.
+    answers: dict[str, RelayAnswer] = field(default_factory=dict)
 
     async def bootstrap(self) -> list[str]:
         return list(BOOTSTRAP)
@@ -71,6 +74,9 @@ class FakeRelays:
         events = sorted(found.values(), key=lambda e: e["created_at"], reverse=True)
         limit = query.get("limit")
         return events[:limit] if isinstance(limit, int) else events
+
+    async def ask(self, relays: list[str], query: dict[str, Any]) -> dict[str, RelayAnswer]:
+        return {url: self.answers.get(url) or RelayAnswer(await self.query([url], query)) for url in relays}
 
     async def publish(self, relays: list[str], event: dict[str, Any]) -> bool:
         if not self.accept:

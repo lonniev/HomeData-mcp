@@ -160,7 +160,7 @@ export default function Status() {
             {t("status.relays")}
             <InfoTip text={t("status.relaysTip")} />
           </span>
-          {relays.length ? <RelayChips relays={relays} holding={status?.newest_on ?? []} /> : <span className="muted text-sm">—</span>}
+          {relays.length ? <RelayChips relays={relays} holding={status?.newest_on ?? []} answers={status?.relay_answers} /> : <span className="muted text-sm">—</span>}
         </section>
         <section className="card grid content-start gap-3 p-4">
           <span className="label">
