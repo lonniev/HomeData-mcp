@@ -35,6 +35,11 @@ HOME_NAME_KEY = "name"
 
 #: The agent's wraps expire five days after the snapshot.
 HISTORY_SECONDS = 5 * 24 * 60 * 60
+#: The app reports a device when it changes, and every device at least this
+#: often, so a device's newest report may be this old while the home is live.
+CURRENT_SECONDS = 24 * 60 * 60
+#: Reports this close together are one publish: each carries its own time.
+PUBLISH_SPREAD_SECONDS = 30
 #: A wake older than this is dropped by the agent.
 WAKE_TTL_SECONDS = 60
 
@@ -217,17 +222,23 @@ def assemble(rumors: list[dict[str, Any]]) -> list[Snapshot]:
 
 
 def report_times(reports: list[Snapshot]) -> list[int]:
-    """When reports were made, newest first, once per distinct ``taken_at``.
+    """When each publish was, newest first: the time of its newest report.
 
-    The reports of one publish share its ``taken_at``, so this is one time
-    per publish, which is what the publishing gap measures.
+    ``reports`` are newest first. The app times each device's report as the
+    device answers, so a publish's reports are seconds apart, and their
+    number varies with what changed.
     """
-    return list(dict.fromkeys(epoch(r.taken_at) for r in reports))
+    times: list[int] = []
+    for report in reports:
+        at = epoch(report.taken_at)
+        if not times or times[-1] - at > PUBLISH_SPREAD_SECONDS:
+            times.append(at)
+    return times
 
 
 def publish_count(reports: list[Snapshot]) -> int:
-    """How many publishes these reports came from: distinct ``taken_at`` values."""
-    return len({r.taken_at for r in reports})
+    """How many publishes these reports, newest first, came from."""
+    return len(report_times(reports))
 
 
 def device_summary(device: dict[str, Any]) -> dict[str, Any]:

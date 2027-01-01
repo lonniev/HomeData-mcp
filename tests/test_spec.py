@@ -75,6 +75,13 @@ def test_snapshots_are_counted_once_however_many_device_events_they_have():
     assert report_times(snaps) == [epoch("2026-12-28T23:05:00Z"), epoch("2026-12-28T23:00:00Z")]
 
 
+def test_reports_seconds_apart_are_one_publish():
+    at = ("23:05:10", "23:05:08", "23:05:00", "23:00:02")
+    snaps = assemble([r for t in at for r in _rumors(example("a", f"2026-12-28T{t}Z"))])
+    assert report_times(snaps) == [epoch("2026-12-28T23:05:10Z"), epoch("2026-12-28T23:00:02Z")]
+    assert publish_count(snaps) == 2
+
+
 def test_newest_first_and_wake_ids_are_kept():
     older = _rumor(example("a", "2026-12-28T23:00:00Z"))
     newer = _rumor(example("b", "2026-12-28T23:05:00Z"), wakes=("w1", "w2"))

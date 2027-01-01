@@ -57,6 +57,7 @@ from homedata_mcp.homes import rename_home as relabel_home
 from homedata_mcp.reader import HomeReader
 from homedata_mcp.relays import NostrRelays
 from homedata_mcp.spec import (
+    CURRENT_SECONDS,
     HISTORY_SECONDS,
     OWNER,
     READER,
@@ -389,6 +390,18 @@ async def _owned(within_hours: float, npub: str, *, agent_npub: str = "", home_i
     return snaps
 
 
+async def _current(within_hours: float, npub: str, *, agent_npub: str = "", home_id: str = "") -> list[Snapshot]:
+    """The reports that make up the home as it is now, for one of its owners.
+
+    The home must have reported within ``within_hours``. A device that has
+    not changed since has an older report, so the day before is read too.
+    """
+    snaps = await _owned(max(within_hours, CURRENT_SECONDS / 3600), npub, agent_npub=agent_npub, home_id=home_id)
+    if epoch(snaps[0].taken_at) < time.time() - within_hours * 3600:
+        raise ValueError(f"no snapshot from this home in that time; {NOT_RUNNING}")
+    return snaps
+
+
 # ---------------------------------------------------------------------------
 # Free tools
 # ---------------------------------------------------------------------------
@@ -599,7 +612,8 @@ async def latest_snapshot(agent_npub: str = "", home_id: str = "", within_hours:
     """The newest whole-home snapshot: every device with its readings.
 
     Readings are HomeKit characteristics as the app saw them; each has a
-    HAP ``characteristic_type``, a value, a unit and an ``observed_at``.
+    HAP ``characteristic_type``, a value, a unit and an ``observed_at``; one
+    that changed in its device's newest report also has ``previous``.
     Only the home's owners are served. Nothing found, or a caller who is not
     an owner, costs nothing. Snapshots from several agents that carry the
     same ``home.id`` are one home. Devices are matched across agents by
@@ -609,9 +623,10 @@ async def latest_snapshot(agent_npub: str = "", home_id: str = "", within_hours:
     Args:
         agent_npub: The npub the HomeData app shows for its install.
         home_id: The opaque ``home.id`` from the snapshot, when it has one.
-        within_hours: How far back to look, up to 120 (5 days).
+        within_hours: How recently the home must have reported, up to 120
+            (5 days). Devices that have not changed since are included.
     """
-    snaps = await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
+    snaps = await _current(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
     return snaps[0].as_dict() | {"devices": merge_devices(snaps)}
 
 
@@ -626,9 +641,9 @@ async def list_devices(agent_npub: str = "", home_id: str = "", room: str = "", 
         agent_npub: The npub the HomeData app shows for its install.
         home_id: The opaque ``home.id`` from the snapshot, when it has one.
         room: Only devices in this room (any case). Omit for all.
-        within_hours: How far back to look for a snapshot, up to 120.
+        within_hours: How recently the home must have reported, up to 120.
     """
-    snaps = await _owned(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
+    snaps = await _current(within_hours, npub, agent_npub=agent_npub, home_id=home_id)
     snap = snaps[0]
     return {"taken_at": snap.taken_at, "home": snap.home,
             "home_id": snap.home_id,
