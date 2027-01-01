@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from homedata_mcp import giftwrap
+from homedata_mcp.relays import RelayAnswer
 from homedata_mcp.spec import (
     SNAPSHOT_KIND,
     WAKE_KIND,
@@ -21,15 +22,20 @@ from homedata_mcp.spec import (
     WAKE_VERSION,
     Snapshot,
     assemble,
+    epoch,
 )
 
 RELAY_LIST_KIND = 10002
 #: How long a wake waits between asking the relays for its answer.
 WAKE_RECHECK_SECONDS = 2.0
+#: Reports this close to the newest are the same publish: the app times each
+#: device's report when that device answers, so one publish spans seconds.
+PUBLISH_SPAN_SECONDS = 60
 
 
 class RelayIO(Protocol):
     async def bootstrap(self) -> list[str]: ...
+    async def ask(self, relays: list[str], query: dict[str, Any]) -> dict[str, RelayAnswer]: ...
     async def query(self, relays: list[str], query: dict[str, Any]) -> list[dict[str, Any]]: ...
     async def publish(self, relays: list[str], event: dict[str, Any]) -> bool: ...
 
@@ -41,11 +47,20 @@ class NoRelays(ValueError):
 @dataclass
 class Presence:
     """Where a home's snapshots are: its relays, its snapshots newest first,
-    and the relays that returned each one, by report id."""
+    the relays that returned each one, by report id, and how each relay answered."""
 
     relays: list[str]
     snapshots: list[Snapshot]
     held_by: dict[str, set[str]]
+    answers: dict[str, RelayAnswer]
+
+    def newest_on(self) -> list[str]:
+        """The relays that returned any report of the newest publish."""
+        if not self.snapshots:
+            return []
+        since = epoch(self.snapshots[0].taken_at) - PUBLISH_SPAN_SECONDS
+        holding = {url for s in self.snapshots if epoch(s.taken_at) >= since for url in self.held_by[s.report_id]}
+        return [url for url in self.relays if url in holding]
 
 
 @dataclass
@@ -118,21 +133,21 @@ class HomeReader:
     async def presence(self, within_seconds: float) -> Presence:
         """Snapshots from the last ``within_seconds``, and which relays hold each.
 
-        Each relay is asked on its own, at once, so the answer can say where
-        a snapshot is as well as when it was taken. A wrap two relays both
-        return is opened once.
+        The relays are asked at once and their answers kept apart, so this can
+        say where a snapshot is as well as when it was taken. A wrap two
+        relays both return is opened once.
         """
         relays = await self.relays()
         since = time.time() - within_seconds
-        query = self._wrap_query(since)
-        answers = await asyncio.gather(*(self.io.query([url], query) for url in relays))
+        answers = await self.io.ask(relays, self._wrap_query(since))
         opened: dict[str, dict[str, Any] | None] = {}
         held_by: dict[str, set[str]] = {}
-        for url, wraps in zip(relays, answers, strict=True):
-            self._open(wraps, opened)
-            for snap in self._assemble((opened[str(w.get("id"))] for w in wraps), since):
+        for url, answer in answers.items():
+            self._open(answer.events, opened)
+            for snap in self._assemble((opened[str(w.get("id"))] for w in answer.events), since):
                 held_by.setdefault(snap.report_id, set()).add(url)
-        return Presence(relays=relays, snapshots=self._assemble(opened.values(), since), held_by=held_by)
+        return Presence(relays=relays, snapshots=self._assemble(opened.values(), since), held_by=held_by,
+                        answers=answers)
 
     async def wake(self, timeout: float) -> list[Snapshot]:
         """Ask the agent to publish now; the device events that answer, or none."""

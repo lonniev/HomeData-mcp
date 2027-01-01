@@ -11,6 +11,7 @@ from pynostr.key import PrivateKey
 
 from homedata_mcp import server
 from homedata_mcp.reader import HomeReader
+from homedata_mcp.relays import RelayAnswer
 from tests.helpers import AGENT_RELAYS, BOOTSTRAP, FakeAgent, FakeRelays, example, iso
 
 OWNER, STRANGER = PrivateKey(), PrivateKey()
@@ -192,6 +193,16 @@ async def test_agent_status_times_the_snapshots_and_says_where_the_newest_is(hom
     assert out["snapshots"] == 3 and out["times"] == [now - 300, now - 600, now - 900]
     assert out["typical_gap_seconds"] == 300
     assert out["newest_at"] == iso(now - 300) and out["oldest_at"] == iso(now - 900)
+
+
+async def test_agent_status_says_why_a_relay_returned_nothing(home):
+    home.publish(example("s1"))
+    home.relays.answers[AGENT_RELAYS[0]] = RelayAnswer(state="refused", reason="rate-limited: " + "x" * 500)
+    out = await _call("agent_status", agent_npub=home.npub)
+    assert out["newest_on"] == [AGENT_RELAYS[1]] and out["snapshots"] == 1
+    refused = out["relay_answers"][AGENT_RELAYS[0]]
+    assert refused["state"] == "refused" and refused["reason"].startswith("rate-limited: ") and len(refused["reason"]) == 200
+    assert out["relay_answers"][AGENT_RELAYS[1]] == {"state": "answered", "reason": ""}
 
 
 async def test_agent_status_gives_away_no_reading_device_home_or_owner(home):

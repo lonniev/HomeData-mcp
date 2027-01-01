@@ -64,14 +64,33 @@ describe("Status", () => {
     expect(screen.getByText("HomeData agent")).toBeInTheDocument();
     expect(screen.getByText("home-data-agent@tollbooth-dpyc.org")).toBeInTheDocument();
     expect(screen.getByText("Every 5 minutes")).toBeInTheDocument();
-    expect(screen.getAllByLabelText("Holds the newest snapshot")).toHaveLength(2);
-    expect(screen.getAllByLabelText("Did not return the newest snapshot")).toHaveLength(1);
+    expect(screen.getAllByText("Holds the newest snapshot")).toHaveLength(2);
+    expect(screen.getAllByText("Answered, without the newest snapshot")).toHaveLength(1);
     expect(container.querySelector(".pulse-live")).not.toBeNull();
     expect(agentStatus).toHaveBeenCalledTimes(1);
     expect(agentStatus).toHaveBeenCalledWith(TEST_AGENT);
     expect(nip05Names).toHaveBeenCalledWith("home-data-agent@tollbooth-dpyc.org", TEST_AGENT);
     // A visitor's lookup never carries where the agent runs.
     expect(screen.queryByText(/as of/)).not.toBeInTheDocument();
+  });
+
+  it("crosses a relay only when it refused or did not answer, and says why", async () => {
+    const [a, b, c] = ["wss://relay-a.example", "wss://relay-b.example", "wss://relay-c.example"];
+    agentStatus.mockResolvedValue({
+      relays: [a, b, c],
+      snapshots: 1,
+      times: [now - 60],
+      newest_on: [],
+      relay_answers: {
+        [a]: { state: "answered", reason: "" },
+        [b]: { state: "refused", reason: "rate-limited: slow down" },
+        [c]: { state: "unreachable", reason: "no answer within 7.5s" },
+      },
+    });
+    render(<MemoryRouter><Status /></MemoryRouter>);
+    expect(await screen.findByText("Answered, without the newest snapshot")).toBeInTheDocument();
+    expect(screen.getByTitle("Refused the request: rate-limited: slow down")).toHaveTextContent("relay-b.example");
+    expect(screen.getByTitle("Did not answer: no answer within 7.5s")).toHaveTextContent("relay-c.example");
   });
 
   it("never polls: no second call without Refresh", async () => {

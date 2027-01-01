@@ -270,6 +270,8 @@ MAX_WITHIN_HOURS = HISTORY_SECONDS / 3600
 MAX_WAIT_SECONDS = 60
 #: Newest wraps read to learn a home's current owners before waking it.
 OWNER_CHECK_WRAPS = 10
+#: Longest relay-written reason passed on.
+REASON_MAX = 200
 NOT_RUNNING = "is the HomeData app running and is this reader on its allowlist?"
 #: Most points a history series carries: one every 25 minutes over 5 days.
 HISTORY_POINTS = 288
@@ -425,8 +427,10 @@ async def agent_status(agent_npub: str) -> dict[str, Any]:
     relays still hold (up to 5 days, as many as each relay returns), the
     time of each as epoch seconds newest first, the newest and oldest as
     ISO-8601, the typical gap between them in seconds, and which relays
-    returned the newest. ``relays`` is empty, with a ``note``, when the
-    agent has published no relay list.
+    returned the newest publish. ``relay_answers`` says how each relay
+    answered: ``answered``, ``partial`` (still sending when time ran out),
+    ``refused`` or ``unreachable``, with the reason. ``relays`` is empty,
+    with a ``note``, when the agent has published no relay list.
 
     Args:
         agent_npub: The npub the HomeData app shows for its install.
@@ -438,10 +442,12 @@ async def agent_status(agent_npub: str) -> dict[str, Any]:
     snaps = found.snapshots
     times = report_times(snaps)
     out: dict[str, Any] = {"relays": found.relays, "snapshots": publish_count(snaps), "times": times,
-                           "typical_gap_seconds": typical_gap(times)}
+                           "typical_gap_seconds": typical_gap(times),
+                           "relay_answers": {url: {"state": a.state, "reason": a.reason[:REASON_MAX]}
+                                             for url, a in found.answers.items()}}
     if snaps:
         out |= {"newest_at": snaps[0].taken_at, "oldest_at": snaps[-1].taken_at,
-                "newest_on": [r for r in found.relays if r in found.held_by[snaps[0].report_id]]}
+                "newest_on": found.newest_on()}
     return out
 
 

@@ -1,0 +1,3 @@
+- The Status page no longer crosses out a relay that is working. A cross now means the relay refused or did not answer, and says which; a dash means it answered without the newest snapshot. `homedata_agent_status` returns `relay_answers` with each relay's state and reason.
+- A relay that is still sending when time runs out now gives what it sent, instead of everything it sent being dropped. Reads no longer wait up to 3 seconds for a relay's closing frame.
+- A relay counts as holding the newest snapshot when it returned any device of the newest publish. Before, it had to hold the single last device's report.
