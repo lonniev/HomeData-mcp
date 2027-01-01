@@ -103,11 +103,33 @@ async def test_reader_identity_without_a_home_names_only_the_reader(home):
 
 
 async def test_an_owner_gets_the_whole_home(home, ledger):
-    home.publish(example("s1"))
+    home.publish(example("s1", iso(time.time())))
     out = await _call("latest_snapshot", agent_npub=home.npub, npub=OWNER_NPUB)
     assert "snapshot_id" not in out and "complete" not in out
     assert len(out["devices"]) == 2 and out["devices"][0]["readings"]
     assert ledger["refunds"] == []
+
+
+async def test_a_device_that_has_not_changed_is_still_in_the_home(home, ledger):
+    now = int(time.time())
+    mudroom, barn = example()["devices"]
+    barn["readings"][0]["previous"] = 0
+    home.publish(example("s1", iso(now - 5 * 3600)) | {"devices": [mudroom]}, created_at=now - 5 * 3600)
+    home.publish(example("s2", iso(now)) | {"devices": [barn]}, created_at=now)
+    out = await _call("latest_snapshot", agent_npub=home.npub, npub=OWNER_NPUB)
+    assert [d["room"] for d in out["devices"]] == ["Barn", "Mudroom"]
+    assert out["devices"][0]["readings"][0]["previous"] == 0
+    listed = await _call("list_devices", agent_npub=home.npub, npub=OWNER_NPUB)
+    assert len(listed["devices"]) == 2
+
+
+async def test_a_home_that_stopped_reporting_is_not_served_as_current(home, ledger):
+    then = int(time.time()) - 2 * 3600
+    home.publish(example("s1", iso(then)), created_at=then)
+    out = await _call("latest_snapshot", agent_npub=home.npub, npub=OWNER_NPUB)
+    assert out["success"] is False and "no snapshot" in out["error"]
+    assert ledger["refunds"] == [server.LATEST_SNAPSHOT_UUID]
+    assert len((await _call("latest_snapshot", agent_npub=home.npub, within_hours=3, npub=OWNER_NPUB))["devices"]) == 2
 
 
 async def test_a_non_owner_is_refused_and_refunded(home, ledger):
@@ -138,7 +160,7 @@ async def test_a_look_back_past_five_days_is_refused_and_refunded(home, ledger):
 
 
 async def test_list_devices_filters_by_room_and_drops_readings(home, ledger):
-    home.publish(example("s1"))
+    home.publish(example("s1", iso(time.time())))
     out = await _call("list_devices", agent_npub=home.npub, room="barn", npub=OWNER_NPUB)
     assert [d["accessory"] for d in out["devices"]] == ["Barn Door"]
     assert "readings" not in out["devices"][0]

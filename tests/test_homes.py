@@ -245,8 +245,8 @@ async def test_two_agents_with_the_same_home_id_unify(office, ledger):
 
 async def test_one_agent_with_two_home_ids_stays_two_homes(office, ledger):
     farm, _, _, _ = office
-    farm.publish(_with_home("a", "home-a", "Farmhouse"))
-    farm.publish(_with_home("b", "home-b", "Barn"))
+    farm.publish(_with_home("a", "home-a", "Farmhouse") | {"taken_at": iso(time.time())})
+    farm.publish(_with_home("b", "home-b", "Barn") | {"taken_at": iso(time.time())})
     listed = await _call("my_homes", npub=OWNER_NPUB)
     assert listed["total"] == 2
     assert {h["home_id"] for h in listed["homes"]} == {"home-a", "home-b"}
@@ -259,8 +259,8 @@ async def test_one_agent_with_two_home_ids_stays_two_homes(office, ledger):
 async def test_snapshots_without_a_home_id_fall_back_to_the_agent_npub(office, ledger):
     farm, barn, _, _ = office
     barn.owners = [OWNER.public_key.hex()]
-    farm.publish(example("farm"))
-    barn.publish({**example("barn"), "home": "Barn"})
+    farm.publish(example("farm") | {"taken_at": iso(time.time())})
+    barn.publish({**example("barn"), "home": "Barn", "taken_at": iso(time.time())})
     listed = await _call("my_homes", npub=OWNER_NPUB)
     assert listed["total"] == 2
     assert {h["key"] for h in listed["homes"]} == {farm.npub, barn.npub}
